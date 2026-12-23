@@ -62,9 +62,17 @@ class Extensions(unittest.TestCase):
         d = self.d
         src = d / "00.Project_Info"
         expr = d / "03.Host" / "01.Expression"
-        write(src / "genes.txt", "gene_id length", [["a", 100], ["b", 200]])
+        write(
+            src / "genes.txt",
+            "gene_id species length",
+            [["HOST_a", "HOST", 100], ["HOST_b", "HOST", 200]],
+        )
         write(src / "samples.txt", "sample_id", [["S1"], ["S2"]])
-        write(expr / "Gene.counts.txt", "gene_id S1 S2", [["a", 1, 0], ["b", 2, 0]])
+        write(
+            expr / "Gene.counts.txt",
+            "gene_id S1 S2",
+            [["HOST_a", 1, 0], ["HOST_b", 2, 0]],
+        )
 
         def verify_expression():
             run(
@@ -86,13 +94,13 @@ class Extensions(unittest.TestCase):
         write(
             expr / "Gene.TPM.txt",
             "gene_id S1 S2",
-            [["a", 500000, "NA"], ["b", 500000, "NA"]],
+            [["HOST_a", 500000, "NA"], ["HOST_b", 500000, "NA"]],
         )
         verify_expression()
         write(
             expr / "Gene.TPM.txt",
             "gene_id S1 S2",
-            [["a", 100000, "NA"], ["b", 900000, "NA"]],
+            [["HOST_a", 100000, "NA"], ["HOST_b", 900000, "NA"]],
         )
         with self.assertRaises(RuntimeError):
             verify_expression()
@@ -143,7 +151,7 @@ class Extensions(unittest.TestCase):
             {"min_set": 1, "max_set": 100, "fdr": 0.05},
         )
         self.assertEqual(len(list(rows(d / "05.KEGG/demo/KEGG.enrich.Down.txt"))), 1)
-        self.assertEqual(len(list(rows(d / "04.GO/demo/GO.Up.level2.txt"))), 2)
+        self.assertEqual(len(list(rows(d / "04.GO/demo/BP/GO.Up.level2.txt"))), 2)
 
     def test_excel_ids(self):
         p = self.d / "matrix.txt"

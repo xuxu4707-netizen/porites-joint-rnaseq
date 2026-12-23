@@ -1,6 +1,7 @@
 """Offline adapters. No network and no automatic gene guessing."""
 
 import argparse
+import uuid
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -42,7 +43,9 @@ def gff_to_gtf(src, dest):
                 require(t not in transcripts, "duplicate transcript " + t)
                 transcripts[t] = g
     n = 0
-    tmp = dest.with_name(dest.name + ".partial")
+    seen = set()
+    used = set()
+    tmp = dest.with_name(dest.name + ".partial-" + uuid.uuid4().hex)
     require(not dest.exists(), "refusing overwrite")
     with tmp.open("x", encoding="utf8") as f:
         for a, d in entries():
@@ -50,12 +53,28 @@ def gff_to_gtf(src, dest):
                 continue
             for raw in d["Parent"].split(","):
                 t = unquote(raw)
+                if t in genes:
+                    t2 = "direct_" + t
+                    require(
+                        t2 not in transcripts or transcripts[t2] == t,
+                        "direct parent collision",
+                    )
+                    transcripts[t2] = t
+                    t = t2
                 require(t in transcripts, "exon lacks unambiguous transcript: " + t)
                 g = transcripts[t]
+                seen.add(g)
+                used.add(t)
                 a[8] = f'gene_id "{g}"; transcript_id "{t}";'
                 print(*a, sep="\t", file=f)
                 n += 1
         require(n > 0, "no exons")
+    missing = genes - seen
+    unused = set(transcripts) - used
+    require(
+        not missing and not unused,
+        f"unrepresented genes={len(missing)} {sorted(missing)[:8]}, transcripts={len(unused)} {sorted(unused)[:8]}; inspect {tmp}",
+    )
     tmp.rename(dest)
     print("genes", len(genes), "transcripts", len(transcripts), "exon links", n)
 

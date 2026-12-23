@@ -26,7 +26,13 @@ from core import (
 def discover(raw):
     pairs = {}
     for p in sorted(raw.iterdir()):
-        match = re.fullmatch(r"(.+)_R([12])\.f(?:ast)?q\.gz", p.name)
+        match = re.fullmatch(r"(.+?)_(?:R)?([12])(?:_001)?\.f(?:ast)?q\.gz", p.name)
+        if (
+            not match
+            and p.is_file()
+            and re.search(r"\.f(?:ast)?q(?:\.gz)?$", p.name, re.IGNORECASE)
+        ):
+            raise ValueError("unrecognized FASTQ: " + p.name)
         if not match or not p.is_file():
             continue
         sample, side = token(match[1]), int(match[2])
@@ -60,6 +66,7 @@ def fastq_check(pair):
                     f"bad FASTQ record {n + 1}",
                 )
                 parts = h[1:].split()
+                require(parts, "empty FASTQ header")
                 name = parts[0]
                 if name.endswith((b"/1", b"/2")):
                     require(
@@ -163,7 +170,7 @@ def classify(group):
     ):
         return "discordant_or_single"
     require({m[0] & 192 for m in mapped} == {64, 128}, "invalid mate flags")
-    if mapped[0][3][2] != mapped[1][3][2]:
+    if mapped[0][0] & 16 == mapped[1][0] & 16 or mapped[0][3][2] != mapped[1][3][2]:
         return "discordant_or_single"
     return mapped[0][1]
 
@@ -233,7 +240,7 @@ def align(cleaned, ref, out, cfg):
     threads = cfg["threads"]
     mem = cfg["sort_mb_per_thread"]
     budget(
-        out, cfg, size + 2**30, sum(p.stat().st_size for p in cleaned.glob("*.gz")) * 3
+        out, cfg, size + 2**31, readjson(cleaned / "qc.json")["clean_total_bases"] * 8
     )
     log = out / "tools.log"
     run(

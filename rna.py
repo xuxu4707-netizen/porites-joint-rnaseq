@@ -53,6 +53,7 @@ def settings(p):
     require(
         cfg["read_length"] >= cfg["min_length"]
         and cfg["min_replicates"] >= 2
+        and cfg["sa_index_nbases"] <= 14
         and cfg["fdr"] < 1
         and cfg["max_set"] >= cfg["min_set"],
         "bad thresholds",
@@ -95,11 +96,52 @@ def small_pack(out, sid, data, fc, bam, pre, ref):
         shutil.copyfile(unit / "OK.json", out / (unit.name + ".manifest.json"))
 
 
+def completed(root):
+    parent = root / "packs"
+    return (
+        sorted(p for p in parent.iterdir() if p.is_dir() and not p.name.startswith("."))
+        if parent.exists()
+        else []
+    )
+
+
+def check_duplicates(root, sid=None, raw=()):
+    seen = dict.fromkeys(raw, sid)
+    for p in completed(root):
+        info = readjson(p / "check.json")
+        meta = readjson(p / "OK.json")
+        require(
+            meta["files"]["check.json"] == sha(p / "check.json"),
+            "pack metadata changed",
+        )
+        for h in info["raw"]:
+            require(
+                seen.setdefault(h, p.name) == p.name,
+                "duplicate FASTQ: " + p.name + " and " + str(seen[h]),
+            )
+
+
+def dependency(folder):
+    return readjson(folder / "OK.json")["key"]
+
+
 def process(root, cfg, ref, sid, pair, tools):
     dest = root / "samples" / sid
     raw = [sha(pair[i]) for i in (1, 2)]
     require(raw[0] != raw[1], "identical mate files")
     common = {"sample": sid, "shared": shared(ref, cfg), "tools": tools}
+
+    check_duplicates(root, sid, raw)
+    packed = root / "packs" / sid
+    if packed.exists():
+        require(readjson(packed / "check.json")["raw"] == raw, "changed raw input")
+        require(
+            readjson(packed / "OK.json")["inputs"]["tools"] == tools,
+            "tool version changed",
+        )
+        checkpacks(root, ref, cfg, [sid])
+        print("VERIFIED archived pack", sid)
+        return
 
     def checked_clean(tmp):
         mapping.clean(pair, tmp, cfg)
@@ -109,23 +151,28 @@ def process(root, cfg, ref, sid, pair, tools):
     pre = stage(dest / "clean", dict(**common, raw=raw), checked_clean)
     bam = stage(
         dest / "align",
-        dict(**common, clean=sha(pre / "OK.json")),
+        dict(**common, clean=dependency(pre)),
         lambda p: mapping.align(pre, ref, p, cfg),
     )
     budget(root, cfg)
     fc = stage(
         dest / "counts",
-        dict(**common, align=sha(bam / "OK.json")),
+        dict(
+            **common,
+            align=dependency(bam),
+            strand=cfg["strand"],
+            minimum=cfg["min_strand_fragments"],
+        ),
         lambda p: mapping.count_bam(bam, ref, p, cfg),
     )
     data = stage(
         dest / "tpm",
-        dict(**common, counts=sha(fc / "OK.json")),
+        dict(**common, counts=dependency(fc)),
         lambda p: mapping.tpm(fc, p, cfg),
     )
     stage(
         root / "packs" / sid,
-        dict(**common, tpm=sha(data / "OK.json")),
+        dict(**common, tpm=dependency(data)),
         lambda p: small_pack(p, sid, data, fc, bam, pre, ref),
     )
 
@@ -133,8 +180,8 @@ def process(root, cfg, ref, sid, pair, tools):
 def shared(ref, cfg):
     return fingerprint(
         [
-            sha(ref / "OK.json"),
-            code_id(),
+            dependency(ref),
+            [sha(HERE / x) for x in ("mapping.py", "tpm.R", "core.py", "rna.py")],
             {
                 k: cfg[k]
                 for k in (
@@ -142,8 +189,6 @@ def shared(ref, cfg):
                     "min_length",
                     "adapter_r1",
                     "adapter_r2",
-                    "strand",
-                    "min_strand_fragments",
                     "sa_sparse",
                 )
             },
@@ -168,6 +213,7 @@ def checkpacks(root, ref, cfg, names):
         )
         require(not set(check["raw"]) & seen, "duplicate FASTQ under different IDs")
         seen.update(check["raw"])
+        require(cfg["strand"] in ("auto", check["strand"]), "strand mismatch")
         policy.add((check["strand"], fingerprint(meta["tools"])))
         observed = {}
         for g, sp, n, c, x in records(
@@ -232,7 +278,9 @@ def export(tmp, packs, ref, cfg, ann, contrast, plan, inputs, species):
             (
                 [s]
                 + [
-                    json.dumps(d.get(k, "NA"))
+                    "NA"
+                    if k not in d
+                    else json.dumps(d[k])
                     if not isinstance(d.get(k), str)
                     else d[k]
                     for k in keys
@@ -273,6 +321,7 @@ def export(tmp, packs, ref, cfg, ann, contrast, plan, inputs, species):
                     audit,
                     cfg["min_set"],
                     cfg["max_set"],
+                    cfg["abs_log2fc"],
                 ],
             )
             checks = list(records(audit, "metric value result"))
@@ -286,6 +335,7 @@ def export(tmp, packs, ref, cfg, ann, contrast, plan, inputs, species):
         all(p.suffix in (".txt", ".xlsx") for p in output.rglob("*") if p.is_file()),
         "unexpected artifact",
     )
+    write(info / "scope.txt", "scope samples", [[inputs["scope"], len(packs)]])
     write(info / "inventory.txt", "filename SHA256", hashes(output).items())
 
 
@@ -327,6 +377,7 @@ def main():
         cmd.add_argument("--species", choices=SPECIES + ("both",), default="both")
         if mode == "merge":
             cmd.add_argument("--ids", nargs="+")
+            cmd.add_argument("--plan", type=Path)
         else:
             cmd.add_argument("--contrast", required=True)
             cmd.add_argument(
@@ -344,12 +395,17 @@ def main():
         "use a work path without whitespace",
     )
     with lock(root):
+        for p in root.glob("**/.partial-*"):
+            print("check incomplete work", p, file=sys.stderr)
+        for p in root.glob("**/.*.partial-*"):
+            print("check incomplete work", p, file=sys.stderr)
         if args.cmd == "verify" and args.delivery:
             verify(root / "deliveries" / token(args.delivery))
             print("VERIFIED delivery", args.delivery)
             return
         index_policy = {
-            "code": code_id(),
+            "code": sha(HERE / "reference.py"),
+            "nbases": cfg["sa_index_nbases"],
             "read_length": cfg["read_length"],
             "sa_sparse": cfg["sa_sparse"],
         }
@@ -408,11 +464,17 @@ def main():
             plan = report.design(args.samples, args.comparisons, args.contrast, cfg)
             names = list(plan[0])
         else:
-            names = args.ids or sorted(
-                p.name
-                for p in (root / "packs").iterdir()
-                if p.is_dir() and not p.name.startswith(".")
-            )
+            names = args.ids or [p.name for p in completed(root)]
+            if getattr(args, "plan", None):
+                planned = [
+                    r[0] for r in records(args.plan, "sample_id group colony batch")
+                ]
+                require(
+                    len(set(planned)) == len(planned) and set(planned) == set(names),
+                    "planned sample mismatch",
+                )
+                names = planned
+        check_duplicates(root)
         packs = checkpacks(root, ref, cfg, names)
         if args.cmd == "verify":
             print("VERIFIED reference and packs:", *names)
@@ -453,6 +515,9 @@ def main():
             ).strip()
         initial = sources()
         inputs = dict(
+            scope="comparison"
+            if plan
+            else ("planned" if args.plan else "partial_snapshot"),
             config=cfg,
             species=species,
             contrast=contrast,

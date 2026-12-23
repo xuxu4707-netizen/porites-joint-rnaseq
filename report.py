@@ -31,6 +31,10 @@ def design(meta, comparisons, name, cfg):
     for s, grp, col, batch in records(meta, "sample_id group colony batch"):
         token(s)
         require(s not in selected and grp, "duplicate sample or missing group")
+        if col:
+            token(col)
+        if batch:
+            token(batch)
         selected[s] = (token(grp), col, batch)
     pairs = {}
     for cid, t, c, model in records(comparisons, "contrast treatment control design"):
@@ -49,6 +53,10 @@ def design(meta, comparisons, name, cfg):
         ids = [x[1] for x in a if x[1]]
         require(len(ids) == len(set(ids)), "repeated biological unit within group")
     for k, field in [(1, "colony"), (2, "batch")]:
+        require(
+            len({bool(x[k]) for x in samples.values()}) == 1,
+            "partially missing " + field,
+        )
         if field in MODELS[model]:
             for x in samples.values():
                 token(x[k])

@@ -62,7 +62,11 @@ def annotate(root, sp, ids, out):
         sources[g].add(source)
         for val, target in ((gos, raw_go), (kos, ko)):
             if val not in ("", "-", ".", "NA"):
-                target[g].update(re.split("[;,]", val))
+                target[g].update(
+                    t.strip()
+                    for t in re.split("[;,]", val)
+                    if t.strip() not in ("", "-", ".", "NA")
+                )
     terms, aliases = read_go(root / "go-basic.obo")
     roots = {"GO:0008150", "GO:0003674", "GO:0005575"}
 
@@ -94,13 +98,14 @@ def annotate(root, sp, ids, out):
     table, links, direct = {}, set(), set()
     for g in sorted(genes):
         gos, ps = set(), set()
+        raw_go[g] = {aliases.get(t, t) for t in raw_go[g]}
         for t in raw_go[g]:
             t = aliases.get(t, t)
             direct.add((g, t))
             gos.update(ancestors(t) - roots)
         for t in gos:
             go2[t].add(g)
-            if terms[t][2] & roots:
+            if any(terms[r][0] == terms[t][0] for r in terms[t][2] & roots):
                 level[t].add(g)
         for k in ko[g]:
             require(re.fullmatch("K[0-9]{5}", k), "bad KO " + k)
@@ -116,6 +121,15 @@ def annotate(root, sp, ids, out):
             ";".join(sorted(sources[g])),
         )
     ann = out / "02.Annotation"
+    write(
+        ann / "KEGG_review.txt",
+        "pathway name category",
+        (
+            (k, paths[k][0], "ko05" if k.startswith("ko05") else "overview")
+            for k in sorted(paths)
+            if k.startswith(("ko05", "ko011", "ko012"))
+        ),
+    )
     write(ann / "Gene2GO.direct.txt", "gene_id GO", sorted(direct))
     write(
         ann / "Gene2GO.txt",
@@ -148,7 +162,11 @@ def annotate(root, sp, ids, out):
         [
             [
                 len(ids),
-                len(desc),
+                sum(
+                    any(v.strip() not in ("", "-", ".", "NA") for v in desc.get(g, ()))
+                    or bool(raw_go[g] or ko[g])
+                    for g in genes
+                ),
                 sum(bool(raw_go[g]) for g in ids),
                 sum(bool(ko[g]) for g in ids),
                 sum(bool(table[g][4]) for g in ids),
@@ -194,8 +212,13 @@ def ora(groups, background, chosen, cfg):
 def enrich(out, contrast, status, db, cfg):
     go, terms, level, path, paths = db
     eligible = {g for g, x in status.items() if x in ("Up", "Down", "NS")}
-    for kind, groups in (("GO", go), ("KEGG", path)):
-        dest = out / ("04.GO" if kind == "GO" else "05.KEGG") / contrast
+    pools = [
+        ("GO", ns, {k: v for k, v in go.items() if terms[k][0] == ns})
+        for ns in ("BP", "MF", "CC")
+    ]
+    pools.append(("KEGG", "", path))
+    for kind, ns, groups in pools:
+        dest = out / ("04.GO" if kind == "GO" else "05.KEGG") / contrast / ns
         bg = eligible & set().union(*groups.values())
         write(dest / "Background.txt", "gene_id", ([x] for x in sorted(bg)))
         audit = []
@@ -262,6 +285,7 @@ def enrich(out, contrast, status, db, cfg):
                             ";".join(sorted(level[t] & chosen)),
                         )
                         for t in sorted(level)
+                        if t in groups
                         if level[t] & chosen
                     ),
                 )

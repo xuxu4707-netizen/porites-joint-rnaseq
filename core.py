@@ -57,7 +57,7 @@ def save(p, obj):
 def rows(p):
     with Path(p).open(encoding="utf-8-sig", newline="") as f:
         for row in csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE):
-            if row and not row[0].startswith("#"):
+            if row and not row[0].startswith("# Program:"):
                 yield row
 
 
@@ -163,7 +163,21 @@ def stage(folder, inputs, build):
         tmp / "OK.json",
         {"key": key, "inputs": inputs, "files": manifest, "finished_utc": time.time()},
     )
+    if os.name == "posix":
+        for path in [*tmp.rglob("*"), tmp]:
+            if path.is_file() or path.is_dir():
+                fd = os.open(path, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
     tmp.rename(folder)
+    if os.name == "posix":
+        fd = os.open(folder.parent, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     print("PASS", folder, flush=True)
     return folder
 
@@ -195,7 +209,18 @@ def available():
         ("memory/memory.limit_in_bytes", "memory/memory.usage_in_bytes"),
     ]:
         if (cg / lim).exists() and (cg / lim).read_text().strip().isdigit():
-            values.append(int((cg / lim).read_text()) - int((cg / used).read_text()))
+            inactive = 0
+            stat = (cg / used).with_name("memory.stat")
+            if stat.is_file():
+                m = re.search(
+                    r"^(?:total_)?inactive_file\s+(\d+)", stat.read_text(), re.MULTILINE
+                )
+                if m:
+                    inactive = int(m[1])
+            values.append(
+                int((cg / lim).read_text())
+                - max(0, int((cg / used).read_text()) - inactive)
+            )
     return min(values, default=2**62)
 
 

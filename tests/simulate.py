@@ -238,7 +238,13 @@ def integration():
                 ("05.KEGG", "KEGG", "ko00001"),
             ]:
                 sig = list(
-                    rows(root / k / "B_vs_A" / (db + ".enrich.Up.significant.txt"))
+                    rows(
+                        root
+                        / k
+                        / "B_vs_A"
+                        / ("BP" if db == "GO" else "")
+                        / (db + ".enrich.Up.significant.txt")
+                    )
                 )
                 require(len(sig) > 1 and sig[1][0] == term, "enrichment")
         require(
@@ -248,6 +254,11 @@ def integration():
         require(not problems, "raw fragment truth mismatch " + str(problems))
         # Only the small packs and the same reference are needed for a new merge.
         (w / "samples").rename(d / "offline_intermediates")
+        cfg = readjson(d / "settings.json")
+        cfg["strand"] = 0
+        (d / "settings.json").write_text(json.dumps(cfg))
+        cli("batch", "--raw", d / "first")
+        require(not (w / "samples").exists(), "archived sample recomputed")
         cli("merge", "--name", "reassembled", "--ids", *truth.keys())
         for species in ("03.Host", "04.Symb_C15"):
             for name in ("Gene.counts.txt", "Gene.TPM.txt"):

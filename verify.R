@@ -17,6 +17,10 @@ genes <- loadtab(dirname(root),"00.Project_Info","genes.txt")
 samples <- loadtab(dirname(root),"00.Project_Info","samples.txt")
 cc <- loadtab(root,"01.Expression","Gene.counts.txt")
 tp <- loadtab(root,"01.Expression","Gene.TPM.txt")
+sp <- switch(basename(root),"03.Host"="HOST","04.Symb_C15"="SYMB",stop("unknown species"))
+expected_ids <- genes$gene_id[genes$species==sp]
+stopifnot(length(expected_ids)>0,!anyDuplicated(genes$gene_id),setequal(expected_ids,cc$gene_id),
+          !anyDuplicated(samples$sample_id),all(startsWith(cc$gene_id,paste0(sp,"_"))))
 stopifnot(!anyDuplicated(cc$gene_id),identical(cc$gene_id,tp$gene_id),
           identical(names(cc),names(tp)),identical(names(cc)[-1],samples$sample_id))
 l <- as.numeric(genes$length[match(cc$gene_id,genes$gene_id)])
@@ -24,7 +28,7 @@ C <- numeric_matrix(cc)
 stopifnot(all(l>0),all(is.finite(C)), all(C>=0),all(C==floor(C)))
 T <- suppressWarnings(numeric_matrix(tp))
 observed <- colSums(C)>0
-if(any(!observed)) stopifnot(all(is.na(T[,!observed,drop=FALSE])))
+if(any(!observed)) stopifnot(all(as.matrix(tp[,-1,drop=FALSE])[,!observed,drop=FALSE]=="NA"))
 if(any(observed)){
   rates <- C[,observed,drop=FALSE]/l
   expected <- sweep(rates,2,colSums(rates),"/")*1e6
@@ -38,6 +42,12 @@ if(comparison!=""){
   stopifnot(identical(res$gene_id,cc$gene_id),all((res$status!="LOW_COUNT")==keep))
   ok <- res$status %in% c("NS","Up","Down")
   stopifnot(identical(ok,res$padj!="NA"))
+  lfc <- as.numeric(res$log2FoldChange[ok])
+  adj <- as.numeric(res$padj[ok])
+  cutoff <- as.numeric(args[8])
+  stopifnot(all(is.finite(lfc)),all(adj>=0 & adj<=1),
+    all(res$status[ok]==ifelse(adj<threshold & abs(lfc)>=cutoff,ifelse(lfc>0,"Up","Down"),"NS")))
+  stopifnot(all(res$status %in% c("LOW_COUNT","NO_PVALUE","NO_PADJ","NS","Up","Down")))
   if(any(ok)){
     adjusted <- p.adjust(as.numeric(res$pvalue[ok]),"BH")
     stopifnot(max(abs(adjusted-as.numeric(res$padj[ok])))<1e-7)
@@ -51,9 +61,11 @@ if(comparison!=""){
   metrics <- c(metrics,eligible=sum(ok),DEG=length(ids))
   for(folder in c("04.GO","05.KEGG")){
     db <- substring(folder,4)
-    path <- file.path(root,folder,comparison)
+    for(ns in (if(db=="GO") c("BP","MF","CC") else "")){
+    path <- file.path(root,folder,comparison,ns)
     bg <- loadtab(path,"Background.txt")$gene_id
     mapping <- loadtab(root,"02.Annotation",if(db=="GO") "Gene2GO.txt" else "Gene2Pathway.txt")
+    if(db=="GO") mapping <- mapping[mapping$domain==ns,,drop=FALSE]
     stopifnot(!anyDuplicated(bg),setequal(bg,intersect(mapping$gene_id,res$gene_id[ok])))
     mapping <- mapping[mapping$gene_id %in% bg,,drop=FALSE]
     freq <- table(mapping[[2]])
@@ -64,13 +76,16 @@ if(comparison!=""){
       hits <- intersect(bg, if(direction=="All") ids else res$gene_id[res$status==direction])
       expected <- if(length(hits)) names(freq)[freq>=as.numeric(args[6]) & freq<=as.numeric(args[7])] else character()
       stopifnot(!anyDuplicated(results$term_id),setequal(expected,results$term_id))
-      metrics[paste(db,direction,"terms",sep="_")] <- nrow(results)
+      metrics[paste(db,ns,direction,"terms",sep="_")] <- nrow(results)
       if(!nrow(results)){stopifnot(!nrow(sig)); next}
       actual <- table(factor(mapping[[2]][mapping$gene_id %in% hits],levels=results$term_id))
       N <- length(bg)
       K <- as.numeric(freq[results$term_id])
       p <- phyper(as.numeric(actual)-1,K,N-K,length(hits),lower.tail=FALSE)
       q <- p.adjust(p,"BH")
+      close <- function(a,b) all(abs(as.numeric(a)-as.numeric(b)) <= 1e-8*pmax(1,abs(as.numeric(b))))
+      stopifnot(close(results$GeneRatio,actual/length(hits)),close(results$BgRatio,K/N),
+                close(results$RichFactor,actual/K),close(results$FoldEnrichment,actual*N/(K*length(hits))))
       stopifnot(all(as.numeric(results$hits)==actual),
                 all(as.numeric(results$term_background)==K),
                 all(as.numeric(results$background)==N),
@@ -78,6 +93,7 @@ if(comparison!=""){
                 max(abs(as.numeric(results$P)-p))<1e-7,
                 max(abs(as.numeric(results$FDR)-q))<1e-7,
                 setequal(results$term_id[q<threshold],sig$term_id))
+    }
     }
   }
 }

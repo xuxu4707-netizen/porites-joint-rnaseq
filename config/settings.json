@@ -1,7 +1,7 @@
 {
-  "threads": 2,
-  "memory_gb": 12,
-  "reserve_gb": 2,
+  "threads": 4,
+  "memory_gb": 24,
+  "reserve_gb": 4,
   "min_free_gb": 10,
   "sort_mb_per_thread": 384,
   "read_length": 150,
@@ -9,6 +9,7 @@
   "adapter_r1": "",
   "adapter_r2": "",
   "sa_sparse": 2,
+  "sa_index_nbases": 13,
   "strand": "auto",
   "min_strand_fragments": 1000,
   "min_count": 10,

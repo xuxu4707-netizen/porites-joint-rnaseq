@@ -10,7 +10,7 @@ from core import SPECIES, budget, require, run, write
 
 def opened(p):
     return (
-        gzip.open(p, "rt", encoding="utf8")
+        gzip.open(p, "rt", encoding="utf-8-sig")
         if p.suffix == ".gz"
         else p.open(encoding="utf-8-sig")
     )
@@ -60,6 +60,7 @@ def combine(files, out):
                     if not line:
                         continue
                     if line.startswith(">"):
+                        require(line[1:].strip(), "empty FASTA header")
                         seq = prefix + clean_id(line[1:].split()[0])
                         require(seq not in lengths, "duplicate FASTA " + seq)
                         lengths[seq] = 0
@@ -96,7 +97,11 @@ def combine(files, out):
                         require(len(matches) == 1, err + " missing/duplicate " + k)
                         return clean_id(matches[0])
 
-                    raw, tx = attr("gene_id"), prefix + attr("transcript_id")
+                    raw = attr("gene_id")
+                    original_tx = attr("transcript_id")
+                    tx = prefix + original_tx
+                    if original_tx.startswith("unknown_transcript_"):
+                        tx = prefix + str(len(raw)) + "_" + raw + "_" + original_tx
                     gene = prefix + raw
                     identity = (sp, raw, a[0], a[6])
                     require(
@@ -125,9 +130,16 @@ def index(files, out, cfg):
     total, nseq = combine(files, out)
     idx = out / "index"
     idx.mkdir()
-    sa = min(14, max(2, int(math.log2(total) / 2 - 1)))
+    sa = min(cfg["sa_index_nbases"], max(2, int(math.log2(total) / 2 - 1)))
     chrom = min(18, max(4, int(math.log2(total / nseq))))
-    cap = budget(out, cfg, total * 2, total * 6)
+    padded = total + nseq * (1 << chrom)
+    estimate = padded * (2 + 12 / cfg["sa_sparse"]) + 8 * 4**sa + 2**30
+    write(
+        out / "estimate.txt",
+        "bases contigs padded_upper sa_index_nbases ram_estimate",
+        [[total, nseq, padded, sa, int(estimate)]],
+    )
+    cap = budget(out, cfg, int(estimate), int(estimate * 1.5))
     run(
         out / "tools.log",
         [
