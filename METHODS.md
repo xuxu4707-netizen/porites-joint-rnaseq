@@ -1,5 +1,7 @@
 # 输入规范、统计口径和错误防护
 
+> 请先阅读 [第二轮修订和试运行边界](ROUND2.md)。本页与第二轮说明不一致之处以第二轮为准。
+
 ## 1. 适用范围与输入
 
 适用于混合来源的常规双端 bulk RNA-seq，以基因作为分析单位。单端、UMI、单细胞、单核和长读长需要不同流程。宿主为澄黄滨珊瑚 Porites lutea，共生藻使用 C15 参考。物种标签描述比对到哪套参考，不能直接证明共生藻的生物学身份或绝对丰度。
@@ -22,7 +24,7 @@ python3 prepare.py gff3 /data/dual/annotations/host.gff3.gz /data/dual/source/HO
 python3 prepare.py gff3 /data/dual/annotations/symb.gff3.gz /data/dual/source/SYMB.gtf
 ```
 
-转换器仅支持 gene 或 pseudogene → transcript → exon，也能将直接挂在基因上的外显子逐条隔离，解析 ID 和 Parent，允许单个外显子归属于多个不同转录本。输出保留原始 gene feature 的 ID，含原前缀。无 exon 的基因、没有明确父关系或多义归属会失败。GTF 显式空 transcript_id 将逐外显子赋隔离 ID，见 reference 下的 *_unlinked.txt。不会把 CDS 自动当作全长外显子。转换后请比较转换日志与 `genes.txt`、`transcripts.txt`，特别检查没有建模外显子的基因和非编码 RNA 覆盖。不要为追求高分配率而混用不同版本注释。
+转换器仅支持 gene 或 pseudogene 经多层 Parent 关系至 exon，也能将直接挂在基因上的外显子逐条隔离，解析 ID 和 Parent，允许单个外显子归属于多个不同转录本。输出保留原始 gene feature 的 ID，含原前缀。无 exon 的基因、没有明确父关系或多义归属会失败。GTF 显式空 transcript_id 将逐外显子赋隔离 ID，见 reference 下的 *_unlinked.txt。不会把 CDS 自动当作全长外显子。转换后请比较转换日志与 `genes.txt`、`transcripts.txt`，特别检查没有建模外显子的基因和非编码 RNA 覆盖。不要为追求高分配率而混用不同版本注释。
 
 联合索引仅使用外显子模型，两物种 contig、gene、transcript 增加 `HOST_`、`SYMB_` 前缀。共享同一原始名称不会互相覆盖。基因长度为全部转录本同一基因的外显子坐标并集长度，闭区间，非重复区域只算一次。用独立计算结果与 featureCounts 输出的 Length 逐基因比较。
 
@@ -47,7 +49,7 @@ python3 prepare.py gff3 /data/dual/annotations/symb.gff3.gz /data/dual/source/SY
 
 ## 2. 原始片段到基因表达
 
-1. 从原始 FASTQ 开头读到结尾，检查 gzip 解码、双端同步、名称与端号、序列和质量长度。原始字节计算 SHA-256，防止质控期间更换输入。每个样本只接受一个文件对。
+1. 从原始 FASTQ 开头读到结尾，检查 gzip 解码、双端同步、名称与端号、序列和质量长度。原始字节计算 SHA-256，防止质控期间更换输入。每个样本只接受一个文件对，另校验解压字节指纹。
 2. [fastp](https://github.com/OpenGene/fastp) 双端重叠剪切，Q20、最多 40% 不合格碱基、最多 5 个 N、默认最短 50 bp。额外的全库接头推断已关闭。可用已确认的双端接头。普通文库不去重复，不合并双端。对实际 clean 文件再次完整读回，与 fastp JSON 按两条 read 对应一个 fragment 核对。
 3. [STAR 参数说明](https://github.com/alexdobin/STAR/blob/master/source/parametersDefault)。使用一次构建的注释索引，固定单遍比对，不随批次重建剪接集合。允许检测未注释剪接，未设置强制去除所有非常规剪接的过滤。C15 可能涉及 [特殊剪接供体](https://pmc.ncbi.nlm.nih.gov/articles/PMC6123633/)，保留非常规比对不等同于已解决比对偏倚。核查 C15 已注释和非常规剪接支持、外显子分配率和代表基因。
 4. STAR 输出包含未比对片段以及最多十处候选比对的全部位置。按名称排序，逐片段检查 NH 和 SAM flags。先判断是否有已报告比对，再区分跨物种候选、同物种多重比对、单端或异常配对、HOST 和 SYMB 唯一有效配对。要求双端均比对到同一 contig、正确配对、每端唯一，排除次要和补充比对等异常。六类之和应等于 clean 片段总数。STAR 因命中数过多而未报告具体位置时归为未比对，不能据可见跨物种数推断所有潜在交叉比对。原始 STAR 分类在 `star.txt` 中另存。
@@ -82,5 +84,5 @@ python3 prepare.py emapper /data/dual/SYMB.emapper.annotations /data/dual/annota
 - 预过滤要求至少与较小组样本数相同的样本达到 `min_count`（默认 10），不要求集中在同一组。先检验零效应假设，再按 `padj < fdr` 和 `|log₂FC| ≥ abs_log2fc` 筛选，默认 0.05 和 1。正值表示 treatment 上调。结果中的 LOW_COUNT、NO_PVALUE、NO_PADJ、NS、Up、Down 分别指低计数、缺 P、缺校正值、未达阈值、上调、下调。保留 NA 和全基因表。
 - GO 与 KEGG 各自取具有有效校正 P 值且具有对应数据库映射的基因作[背景](https://geneontology.org/docs/go-enrichment-analysis/)。All、Up、Down 独立检验。成员数按背景交集计算，默认 `min_set=10`、`max_set=500`，包含边界。在同物种、同一比较、同一数据库、同一方向内校正，GO 在 BP、MF、CC 内各自构建背景并分别校正，结果位于各自的子目录。无命中项也纳入有目标基因时的校正。无可映射目标时输出空表和审计计数。
 - 超几何上尾概率 P(X≥x)。x 为命中基因数，n 为目标列表与背景交集数，K 为条目在背景中的成员数，N 为背景总数。GeneRatio=x/n，BgRatio=K/N，RichFactor=x/K，FoldEnrichment=(x/n)/(K/N)。显著条目按 FDR 严格小于阈值筛选。属于常规过度代表检验，未校正基因长度导致的检出偏差。
-- Level 2 约定三大 GO 根为第一级，直接子类为第二级。按传播后的基因集合统计上下调数，允许同一基因进入多个分类并在每个分类内去重。这些是分类统计，不按富集显著性筛选。
+- Level 2 约定三大 GO 根为第一级，直接 is_a 子类为第二级。按传播后的基因集合统计上下调数，允许同一基因进入多个分类并在每个分类内去重。这些是分类统计，不按富集显著性筛选。
 - 交付验收由 `verify.R` 回读输出表，复核基因级 TPM、预过滤、有效 P 值的 BH 校正、方向子表成员和 GO/KEGG 命中数、上尾概率、显著集合。它不重新估计 STAR 比对或 DESeq2 离散度。软件自检不能代替实验设计核对。
