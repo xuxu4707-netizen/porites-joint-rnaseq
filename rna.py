@@ -148,6 +148,12 @@ def manifest_id(meta):
 
 
 def check_chain(p, meta, check):
+    expected = {sp: check["fragments"][sp] > 0 for sp in SPECIES}
+    require(
+        check.get("usable") == expected
+        and all(type(v) is bool for v in check["usable"].values()),
+        "usable flag mismatch",
+    )
     prev = None
     prior = None
     for step in ("clean", "align", "counts", "tpm"):
@@ -206,19 +212,26 @@ def process(root, cfg, ref, sid, pair, tools):
     require(raw[0] != raw[1], "identical mate files")
     common = {"sample": sid, "shared": shared(ref, cfg), "tools": tools}
 
-    decoded = [decoded_hash(pair[i]) for i in (1, 2)]
-    require(decoded[0] != decoded[1], "identical decompressed mates")
-    check_duplicates(root, sid, raw + decoded)
     packed = root / "packs" / sid
     if packed.exists():
-        require(readjson(packed / "check.json")["raw"] == raw, "changed raw input")
+        stored = readjson(packed / "check.json")
+        require(stored["raw"] == raw, "changed raw input")
+        require(
+            len(stored.get("decoded", [])) == 2,
+            "legacy pack without decoded fingerprints",
+        )
         require(
             readjson(packed / "OK.json")["inputs"]["tools"] == tools,
             "tool version changed",
         )
         checkpacks(root, ref, cfg, [sid])
+        check_duplicates(root, sid, raw + stored["decoded"])
         print("VERIFIED archived pack", sid)
         return
+
+    decoded = [decoded_hash(pair[i]) for i in (1, 2)]
+    require(decoded[0] != decoded[1], "identical decompressed mates")
+    check_duplicates(root, sid, raw + decoded)
 
     def checked_clean(tmp):
         mapping.clean(pair, tmp, cfg)

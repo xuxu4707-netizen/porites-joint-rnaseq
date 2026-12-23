@@ -9,10 +9,12 @@ from core import records, require, write
 from reference import clean_id, opened
 
 
-def gff_to_gtf(src, dest):
+def gff_to_gtf(src, dest, exclude_span_only=False):
     """Require explicit gene -> transcript -> exon relations, including multi-parent exons."""
     genes = set()
     transcripts = {}
+    spans = {}
+    children = set()
 
     def entries():
         with opened(src) as f:
@@ -28,12 +30,22 @@ def gff_to_gtf(src, dest):
 
     for a, d in entries():
         if a[2] in ("gene", "pseudogene"):
+            require(d.get("ID"), f"{a[0]}:{a[3]} gene without ID")
             g = clean_id(unquote(d["ID"]))
             require(g not in genes, "duplicate gene " + g)
             genes.add(g)
+            spans[g] = (a[2], a[0], a[3], a[4], a[6])
     parents = {}
     coding = set()
     for a, d in entries():
+        if "Parent" in d:
+            require(
+                all(v.strip() for v in d["Parent"].split(",")),
+                f"{a[0]}:{a[3]} empty Parent",
+            )
+            children.update(unquote(v) for v in d["Parent"].split(","))
+        if a[2] == "exon":
+            require(d.get("Parent"), f"{a[0]}:{a[3]} exon without Parent")
         if a[2] == "CDS":
             require("Parent" in d, "CDS without parent")
             coding.update(unquote(v) for v in d["Parent"].split(","))
@@ -67,7 +79,8 @@ def gff_to_gtf(src, dest):
     seen = set()
     used = set()
     tmp = dest.with_name(dest.name + ".partial-" + uuid.uuid4().hex)
-    require(not dest.exists(), "refusing overwrite")
+    audit = dest.with_name(dest.name + ".no_exon.txt")
+    require(not dest.exists() and not audit.exists(), "refusing overwrite")
     with tmp.open("x", encoding="utf8") as f:
         for a, d in entries():
             if a[2] != "exon":
@@ -77,7 +90,7 @@ def gff_to_gtf(src, dest):
                 if t in genes:
                     t2 = "direct_exon_" + str(n) + "_" + t
                     require(
-                        t2 not in transcripts,
+                        t2 not in transcripts and t2 not in parents and t2 not in genes,
                         "direct parent collision",
                     )
                     transcripts[t2] = t
@@ -90,13 +103,30 @@ def gff_to_gtf(src, dest):
                 a[8] = f'gene_id "{g}"; transcript_id "{t}";'
                 print(*a, sep="\t", file=f)
                 n += 1
-        require(n > 0, "no exons")
+
     missing = genes - seen
     unused = coding - genes - used
-    require(
-        not missing and not unused,
-        f"unrepresented genes={len(missing)} {sorted(missing)[:8]}, transcripts={len(unused)} {sorted(unused)[:8]}; inspect {tmp}",
+    blocked = missing & children
+    audit_tmp = tmp.with_name(tmp.name + ".no_exon.txt")
+    allowed = exclude_span_only and not blocked and not unused and n > 0
+    write(
+        audit_tmp,
+        "gene_id type sequence start end strand reason action",
+        (
+            (
+                g,
+                *spans[g],
+                "child_without_exon" if g in blocked else "span_only",
+                "excluded" if allowed else "blocked",
+            )
+            for g in sorted(missing)
+        ),
     )
+    require(
+        n > 0 and not unused and (not missing or allowed),
+        f"unrepresented genes={len(missing)} {sorted(missing)[:8]}, transcripts={len(unused)} {sorted(unused)[:8]}; inspect {audit_tmp}",
+    )
+    audit_tmp.rename(audit)
     tmp.rename(dest)
     print("genes", len(genes), "transcripts", len(transcripts), "exon links", n)
 
@@ -148,9 +178,16 @@ if __name__ == "__main__":
     ap.add_argument("source", type=Path)
     ap.add_argument("dest", type=Path)
     ap.add_argument("--mapping", type=Path)
+    ap.add_argument(
+        "--exclude-span-only",
+        action="store_true",
+        help="GFF3 only: record and omit genes lacking all child features",
+    )
     a = ap.parse_args()
+    if a.exclude_span_only and a.mode != "gff3":
+        ap.error("--exclude-span-only requires gff3")
     if a.mode == "gff3":
-        gff_to_gtf(a.source, a.dest)
+        gff_to_gtf(a.source, a.dest, a.exclude_span_only)
     else:
         require(a.mapping, "--mapping required")
         emapper(a.source, a.mapping, a.dest)

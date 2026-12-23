@@ -40,7 +40,11 @@ if(comparison!=""){
   res <- loadtab(deg,"All_gene.DESeq2.txt")
   keep <- rowSums(C>=mincount)>=min(table(samples$group))
   stopifnot(identical(res$gene_id,cc$gene_id),all((res$status!="LOW_COUNT")==keep))
-  nonconv <- loadtab(deg,"nonconverged.txt")$gene_id
+  failures <- loadtab(deg,"nonconverged.txt")
+  stopifnot(identical(names(failures),"gene_id"))
+  nonconv <- failures$gene_id
+  if(anyDuplicated(nonconv)) stop("duplicate nonconverged gene")
+  if(!sum(keep) || 20*length(nonconv)>sum(keep)) stop("excessive nonconverged fraction")
   stopifnot(all((res$status=="NO_PVALUE")== (keep & res$pvalue=="NA")),
             all((res$status=="NO_PADJ")== (keep & res$pvalue!="NA" & res$padj=="NA")),
             all(nonconv %in% res$gene_id[res$status=="NO_PVALUE"]))

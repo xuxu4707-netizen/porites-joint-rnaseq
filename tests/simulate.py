@@ -292,6 +292,44 @@ def integration():
                     "unsafe fit accepted",
                 )
         print("Injected single and excessive failed fits: PASS")
+        # Mutate only disposable synthetic copies and confirm distinct rejection reasons.
+        import shutil
+
+        altered = d / "audit_copy"
+        shutil.copytree(dest, altered)
+        host = altered / "03.Host"
+        deg = host / "03.DEG/B_vs_A"
+        for duplicates, reason in (
+            (True, "duplicate nonconverged"),
+            (False, "excessive nonconverged"),
+        ):
+            entries = list(rows(deg / "All_gene.DESeq2.txt"))
+            subset = entries[1:6]
+            write(
+                deg / "nonconverged.txt",
+                "gene_id",
+                [[r[0]] for r in ([subset[0]] * 2 if duplicates else subset)],
+            )
+            audit = subprocess.run(
+                [
+                    "Rscript",
+                    "--vanilla",
+                    ROOT / "verify.R",
+                    host,
+                    "B_vs_A",
+                    "10",
+                    "0.05",
+                    d / "invalid.txt",
+                    "5",
+                    "500",
+                    "1",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            require(audit.returncode != 0 and reason in audit.stderr, audit.stderr)
+        print("Independent nonconvergence audit: PASS")
         # Only the small packs and the same reference are needed for a new merge.
         (w / "samples").rename(d / "offline_intermediates")
         cfg = readjson(d / "settings.json")
@@ -314,8 +352,6 @@ def integration():
                     "changed after reassembly",
                 )
         # Compare a fresh one-batch run and three shuffled pairs against 1+5.
-        import shutil
-
         libraries = d / "all"
         libraries.mkdir()
         for path in [*(d / "first").glob("*.gz"), *(d / "next").glob("*.gz")]:
@@ -345,6 +381,19 @@ def integration():
                     )
         print("One batch, 1+5 and shuffled 2+2+2: identical counts and TPM")
         w = initial
+        check = w / "packs/S0/check.json"
+        outer = w / "packs/S0/OK.json"
+        originals = check.read_bytes(), outer.read_bytes()
+        flags = readjson(check)
+        flags["usable"]["HOST"] = False
+        check.write_text(json.dumps(flags))
+        forged = readjson(outer)
+        forged["files"]["check.json"] = sha(check)
+        outer.write_text(json.dumps(forged))
+        cli("verify", fail=True, reason=b"usable flag mismatch")
+        check.write_bytes(originals[0])
+        outer.write_bytes(originals[1])
+        print("Usability flag tamper and outer rehash: PASS")
         (w / "packs/S0/expression.txt").write_text("damaged")
         cli("verify", fail=True)
         outer = w / "packs/S0/OK.json"
