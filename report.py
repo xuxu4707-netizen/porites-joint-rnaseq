@@ -232,6 +232,7 @@ def matrices(sp, out, packs, refgenes, ann, contrast, plan, cfg):
     )
     if ann:
         table, db = annotate(ann, sp, ids, out)
+        require(set(table) == set(ids), "annotation changed gene identities")
         write(
             expr / "TPM.annotation.txt",
             hdr + ANN,

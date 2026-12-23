@@ -140,7 +140,14 @@ def integration():
                 d / "settings.json",
                 *args,
             ]
-            result = subprocess.run(cmd, cwd=d, check=False)
+            result = subprocess.run(
+                cmd, cwd=d, check=False, stderr=subprocess.PIPE if fail else None
+            )
+            if fail:
+                require(
+                    b"checksum/file list mismatch" in result.stderr,
+                    "unexpected failure cause",
+                )
             if result.returncode and not fail:
                 for log in sorted(w.rglob("*.log"), key=lambda p: p.stat().st_mtime)[
                     -3:
@@ -239,6 +246,22 @@ def integration():
             "file format",
         )
         require(not problems, "raw fragment truth mismatch " + str(problems))
+        # Only the small packs and the same reference are needed for a new merge.
+        (w / "samples").rename(d / "offline_intermediates")
+        cli("merge", "--name", "reassembled", "--ids", *truth.keys())
+        for species in ("03.Host", "04.Symb_C15"):
+            for name in ("Gene.counts.txt", "Gene.TPM.txt"):
+                require(
+                    sha(dest / species / "01.Expression" / name)
+                    == sha(
+                        w
+                        / "deliveries/reassembled/tables"
+                        / species
+                        / "01.Expression"
+                        / name
+                    ),
+                    "changed after reassembly",
+                )
         (w / "packs/S0/expression.txt").write_text("damaged")
         cli("verify", fail=True)
         print(

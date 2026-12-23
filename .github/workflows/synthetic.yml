@@ -1,5 +1,8 @@
 name: Synthetic dual RNA-seq
-on: [push, workflow_dispatch]
+on:
+  push:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

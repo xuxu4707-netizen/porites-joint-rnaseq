@@ -258,6 +258,27 @@ def export(tmp, packs, ref, cfg, ann, contrast, plan, inputs, species):
         if sp in species:
             budget(tmp, cfg)
             report.matrices(sp, output / sub, packs, gm, ann, contrast, plan, cfg)
+            audit = output / "05.Quality_Check" / (sp + "_independent.txt")
+            run(
+                tmp / "verification.log",
+                [
+                    "Rscript",
+                    "--vanilla",
+                    HERE / "verify.R",
+                    output / sub,
+                    contrast or "",
+                    cfg["min_count"],
+                    cfg["fdr"],
+                    audit,
+                    cfg["min_set"],
+                    cfg["max_set"],
+                ],
+            )
+            checks = list(records(audit, "metric value result"))
+            require(
+                checks and all(r[-1] == "PASS" for r in checks),
+                "verification result missing",
+            )
     if (output / "analysis.log").exists():
         (output / "analysis.log").rename(tmp / "analysis.log")
     require(
@@ -418,8 +439,8 @@ def main():
         import scipy
 
         deps = {"openpyxl": openpyxl.__version__, "scipy": scipy.__version__}
+        deps.update(versions(["Rscript"]))
         if plan:
-            deps.update(versions(["Rscript"]))
             deps["DESeq2"] = subprocess.check_output(
                 [
                     "Rscript",
