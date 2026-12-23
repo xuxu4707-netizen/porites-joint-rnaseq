@@ -2,7 +2,7 @@
 
 本项目用于双端、常规 bulk RNA-seq。宿主与 C15 共用一个 STAR 参考索引，表达量、差异检验和富集分析分别计算。整个项目独立于此前的重测序、蛋白质组和其他实验。仓库没有真实样本、分组、比较、研究数据或服务器凭据。
 
-**初次审阅请先运行合成测试。** 当前尚未指定真实分组、链方向、正式阈值、参考注释版本或 VPS 资源。请先阅读 [VPS 部署与分批运行](DEPLOY.md)、[输入和分析细则](METHODS.md) 与 [测试和审查清单](TESTING.md)。仓库不连接服务器，不会在克隆后自动运行。GitHub Actions 仅使用临时生成的模拟数据。
+**初次审阅请先运行合成测试。** 已按 4 核 24 GB VPS 配置，尚未实测。真实分组、链方向、正式阈值及参考注释版本待核对。请先查看 [Gemini 审计复核](AUDIT.md)。请先阅读 [VPS 部署与分批运行](DEPLOY.md)、[输入和分析细则](METHODS.md) 与 [测试和审查清单](TESTING.md)。仓库不连接服务器，不会在克隆后自动运行。GitHub Actions 仅使用临时生成的模拟数据。
 
 ## 1. 程序结构
 
@@ -68,7 +68,7 @@ RNA=(python3 rna.py --work "$D/work" --config "$D/settings.json")
 | `reference --source DIR` | 建索引一次。对相同内容重复调用会验证已有产物，拒绝覆盖不一致的参考 |
 | `batch --raw DIR [--ids ...]` | 只识别当前目录完整 R1/R2 对，串行执行。未提供任何 FASTQ 的其他样本不构成限制 |
 | `verify [--ids ...]` | 核验参考和已完成小包，检查混用版本、重复数据和基因集合。不会自动验证已离线的中间 BAM |
-| `merge --name LABEL [--ids ...] [--annotation DIR]` | 汇总所选已验证小包，默认所有已完成小包。与样本表无关。无功能注释仍可交付表达矩阵 |
+| `merge --name LABEL [--ids ...] [--annotation DIR]` | 汇总所选已验证小包，默认所有已完成小包，标为 partial_snapshot。用 --plan 指定与样本模板同格式的完整计划表时检查 ID 集合并按计划排序。与样本表无关。无功能注释仍可交付表达矩阵 |
 | `compare --name LABEL --contrast ID --samples FILE --comparisons FILE --annotation DIR` | 只要求所选比较的两个组完整。按分组表中的顺序重建原始矩阵，每个对比独立建模、富集 |
 | `verify --delivery LABEL` | 比对整个已发布批次的文件清单及 SHA-256，检查交付后是否损坏 |
 

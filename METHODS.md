@@ -22,7 +22,7 @@ python3 prepare.py gff3 /data/dual/annotations/host.gff3.gz /data/dual/source/HO
 python3 prepare.py gff3 /data/dual/annotations/symb.gff3.gz /data/dual/source/SYMB.gtf
 ```
 
-转换器仅支持有显式 gene 或 pseudogene → transcript → exon 层级的 GFF3，解析 ID 和 Parent，允许单个外显子归属于多个不同转录本。输出保留原始 gene feature 的 ID，含原前缀。缺少 exon、没有明确父关系或多义归属会失败。不会把 CDS 自动当作全长外显子。转换后请比较转换日志与 `genes.txt`、`transcripts.txt`，特别检查没有建模外显子的基因和非编码 RNA 覆盖。不要为追求高分配率而混用不同版本注释。
+转换器仅支持 gene 或 pseudogene → transcript → exon，也能将直接挂在基因上的外显子逐条隔离，解析 ID 和 Parent，允许单个外显子归属于多个不同转录本。输出保留原始 gene feature 的 ID，含原前缀。无 exon 的基因、没有明确父关系或多义归属会失败。GTF 显式空 transcript_id 将逐外显子赋隔离 ID，见 reference 下的 *_unlinked.txt。不会把 CDS 自动当作全长外显子。转换后请比较转换日志与 `genes.txt`、`transcripts.txt`，特别检查没有建模外显子的基因和非编码 RNA 覆盖。不要为追求高分配率而混用不同版本注释。
 
 联合索引仅使用外显子模型，两物种 contig、gene、transcript 增加 `HOST_`、`SYMB_` 前缀。共享同一原始名称不会互相覆盖。基因长度为全部转录本同一基因的外显子坐标并集长度，闭区间，非重复区域只算一次。用独立计算结果与 featureCounts 输出的 Length 逐基因比较。
 
@@ -80,7 +80,7 @@ python3 prepare.py emapper /data/dual/SYMB.emapper.annotations /data/dual/annota
 
 - [DESeq2](https://bioconductor.org/packages/release/bioc/vignettes/DESeq2/inst/doc/DESeq2.html) 按物种和比较分别拟合原始整数 Counts，采用常规 size factor 估计、负二项模型和 Wald 检验，BH 校正，禁止自动替换异常计数。若所有基因在至少一个样本中为零，默认归一化可能失败，需先查阅测序深度与样本组成，程序不自动切换方法。
 - 预过滤要求至少与较小组样本数相同的样本达到 `min_count`（默认 10），不要求集中在同一组。先检验零效应假设，再按 `padj < fdr` 和 `|log₂FC| ≥ abs_log2fc` 筛选，默认 0.05 和 1。正值表示 treatment 上调。结果中的 LOW_COUNT、NO_PVALUE、NO_PADJ、NS、Up、Down 分别指低计数、缺 P、缺校正值、未达阈值、上调、下调。保留 NA 和全基因表。
-- GO 与 KEGG 各自取具有有效校正 P 值且具有对应数据库映射的基因作[背景](https://geneontology.org/docs/go-enrichment-analysis/)。All、Up、Down 独立检验。成员数按背景交集计算，默认 `min_set=10`、`max_set=500`，包含边界。在同物种、同一比较、同一数据库、同一方向内校正，GO 三域合并校正。无命中项也纳入有目标基因时的校正。无可映射目标时输出空表和审计计数。
+- GO 与 KEGG 各自取具有有效校正 P 值且具有对应数据库映射的基因作[背景](https://geneontology.org/docs/go-enrichment-analysis/)。All、Up、Down 独立检验。成员数按背景交集计算，默认 `min_set=10`、`max_set=500`，包含边界。在同物种、同一比较、同一数据库、同一方向内校正，GO 在 BP、MF、CC 内各自构建背景并分别校正，结果位于各自的子目录。无命中项也纳入有目标基因时的校正。无可映射目标时输出空表和审计计数。
 - 超几何上尾概率 P(X≥x)。x 为命中基因数，n 为目标列表与背景交集数，K 为条目在背景中的成员数，N 为背景总数。GeneRatio=x/n，BgRatio=K/N，RichFactor=x/K，FoldEnrichment=(x/n)/(K/N)。显著条目按 FDR 严格小于阈值筛选。属于常规过度代表检验，未校正基因长度导致的检出偏差。
 - Level 2 约定三大 GO 根为第一级，直接子类为第二级。按传播后的基因集合统计上下调数，允许同一基因进入多个分类并在每个分类内去重。这些是分类统计，不按富集显著性筛选。
 - 交付验收由 `verify.R` 回读输出表，复核基因级 TPM、预过滤、有效 P 值的 BH 校正、方向子表成员和 GO/KEGG 命中数、上尾概率、显著集合。它不重新估计 STAR 比对或 DESeq2 离散度。软件自检不能代替实验设计核对。
