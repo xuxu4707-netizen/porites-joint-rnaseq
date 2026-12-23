@@ -51,9 +51,51 @@ class Extensions(unittest.TestCase):
         cfg.update(memory_gb=1, min_free_gb=0.001)
         with self.assertRaises(ValueError):
             budget(self.d, cfg)
+
         cfg.update(memory_gb=8, min_free_gb=1e9)
         with self.assertRaises(ValueError):
             budget(self.d, cfg)
+
+    def test_independent_r(self):
+        from core import run
+
+        d = self.d
+        src = d / "00.Project_Info"
+        expr = d / "03.Host" / "01.Expression"
+        write(src / "genes.txt", "gene_id length", [["a", 100], ["b", 200]])
+        write(src / "samples.txt", "sample_id", [["S1"], ["S2"]])
+        write(expr / "Gene.counts.txt", "gene_id S1 S2", [["a", 1, 0], ["b", 2, 0]])
+
+        def verify_expression():
+            run(
+                d / "log",
+                [
+                    "Rscript",
+                    "--vanilla",
+                    HERE / "verify.R",
+                    d / "03.Host",
+                    "",
+                    10,
+                    0.05,
+                    d / "audit.txt",
+                    10,
+                    500,
+                ],
+            )
+
+        write(
+            expr / "Gene.TPM.txt",
+            "gene_id S1 S2",
+            [["a", 500000, "NA"], ["b", 500000, "NA"]],
+        )
+        verify_expression()
+        write(
+            expr / "Gene.TPM.txt",
+            "gene_id S1 S2",
+            [["a", 100000, "NA"], ["b", 900000, "NA"]],
+        )
+        with self.assertRaises(RuntimeError):
+            verify_expression()
 
     def test_gff(self):
         p = self.d / "x.gff3"
