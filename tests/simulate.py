@@ -155,16 +155,23 @@ def integration():
         cli("merge", "--name", "pilot")
         cli("batch", "--raw", d / "next")
         cli("verify")
+        problems = []
         for s, expected in truth.items():
             pack = w / "packs" / s
             measured = {
                 g: int(n) for g, sp, l, n, t in list(rows(pack / "expression.txt"))[1:]
             }
             require(measured.keys() == expected.keys(), "gene loss")
-            for g, v in expected.items():
-                require(measured[g] == v, f"{g}: {measured[g]} != {v}")
             qc = readjson(pack / "mapping.json")
-            require(qc["cross_species"] > 0 and qc["unmapped"] == 7, qc)
+            differences = {g:(measured[g],v) for g,v in expected.items() if measured[g]!=v}
+            print("sample audit",s,readjson(pack/"qc.json"),qc,differences,flush=True)
+            if differences or qc["cross_species"]<=0 or qc["unmapped"]!=7:
+                from collections import Counter
+                tools = w/"samples"/s
+                print((tools/"clean"/"tools.log").read_text()[-1400:],(pack/"fc_summary.txt").read_text())
+                lines = subprocess.check_output(["samtools","view",tools/"align/Aligned.out.bam"],text=True)
+                print(Counter((r[0].split("_")[1],r[1],r[2],r[5]) for r in (a.split("\t") for a in lines.splitlines()) if int(r[1])&4 or not int(r[1])&2).most_common(10))
+                problems.append(s)
             require(readjson(pack / "check.json")["strand"] == 0, "strand")
         cli(
             "compare",
@@ -198,6 +205,7 @@ def integration():
             all(x.suffix in {".xlsx", ".txt"} for x in dest.rglob("*") if x.is_file()),
             "file format",
         )
+        require(not problems, "raw fragment truth mismatch "+str(problems))
         (w / "packs/S0/expression.txt").write_text("damaged")
         cli("verify", fail=True)
         print(
