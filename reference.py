@@ -75,6 +75,8 @@ def combine(files, out):
                         print(line.upper(), file=fa)
             require(seq and min(lengths.values()) > 0, "missing/empty sequence")
             before = len(genes)
+            declared = set()
+            fallback = []
             with opened(files[sp + ".gtf"]) as f:
                 for i, line in enumerate(f, 1):
                     if line.startswith("#") or not line.strip():
@@ -88,6 +90,15 @@ def combine(files, out):
                         a[0] in lengths and 0 < start <= end <= lengths[a[0]],
                         err + " coordinate",
                     )
+                    if a[2] in ("gene", "pseudogene", "CDS", "transcript"):
+                        declared_ids = re.findall(
+                            r'(?:^|;)\s*gene_id\s+"([^"]+)"', a[8]
+                        )
+                        require(
+                            len(declared_ids) == 1,
+                            err + " missing or duplicate gene_id",
+                        )
+                        declared.add(prefix + clean_id(declared_ids[0]))
                     if a[2] != "exon":
                         continue
                     require(a[6] in ("+", "-"), err + " exon strand")
@@ -98,7 +109,20 @@ def combine(files, out):
                         return clean_id(matches[0])
 
                     raw = attr("gene_id")
-                    original_tx = attr("transcript_id")
+                    if re.search(r'(?:^|;)\s*transcript_id\s+""', a[8]):
+                        require(
+                            len(re.findall(r"(?:^|;)\s*transcript_id\s+", a[8])) == 1,
+                            err + " duplicate transcript",
+                        )
+                        # No inferred junctions between exons with ambiguous transcript identity.
+                        original_tx = f"__unlinked_exon_{i}"
+                        fallback.append((prefix + raw, prefix + original_tx, i))
+                    else:
+                        original_tx = attr("transcript_id")
+                        require(
+                            not original_tx.startswith("__unlinked_exon_"),
+                            err + " reserved ID",
+                        )
                     tx = prefix + original_tx
                     if original_tx.startswith("unknown_transcript_"):
                         tx = prefix + str(len(raw)) + "_" + raw + "_" + original_tx
@@ -116,6 +140,12 @@ def combine(files, out):
                     a[8] = f'gene_id "{gene}"; transcript_id "{tx}";'
                     print(*a, sep="\t", file=gtf)
             require(len(genes) > before, sp + " has no exons")
+            missing = declared - genes.keys()
+            require(
+                not missing,
+                f"{sp} declared genes with no exons: {len(missing)} {sorted(missing)[:8]}",
+            )
+            write(out / (sp + "_unlinked.txt"), "gene_id transcript_id line", fallback)
     write(
         out / "genes.txt",
         "gene_id species original_id sequence strand length",

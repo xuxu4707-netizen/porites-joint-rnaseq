@@ -24,7 +24,7 @@ def gff_to_gtf(src, dest):
                 a = line.rstrip("\n\r").split("\t")
                 require(len(a) == 9, "invalid GFF3 row")
                 tags = dict(v.split("=", 1) for v in a[8].strip(";").split(";") if v)
-                yield a, tags
+                yield a, {k.strip(): v.strip() for k, v in tags.items()}
 
     for a, d in entries():
         if a[2] in ("gene", "pseudogene"):
@@ -54,9 +54,9 @@ def gff_to_gtf(src, dest):
             for raw in d["Parent"].split(","):
                 t = unquote(raw)
                 if t in genes:
-                    t2 = "direct_" + t
+                    t2 = "direct_exon_" + str(n) + "_" + t
                     require(
-                        t2 not in transcripts or transcripts[t2] == t,
+                        t2 not in transcripts,
                         "direct parent collision",
                     )
                     transcripts[t2] = t

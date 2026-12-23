@@ -13,6 +13,32 @@ from rna import check_duplicates
 
 
 class Audit(unittest.TestCase):
+    def test_refseq_placeholders(self):
+        import reference
+
+        for sp in ("HOST", "SYMB"):
+            (self.d / (sp + ".fa")).write_text(">seq\nACGTACGT\n")
+            (self.d / (sp + ".gtf")).write_text(
+                "".join(
+                    f'seq\t.\texon\t{i}\t{i}\t.\t+\t.\tgene_id "{g}"; transcript_id "{t}";\n'
+                    for i, (g, t) in enumerate(
+                        [
+                            ("a", ""),
+                            ("a", ""),
+                            ("b", "unknown_transcript_1"),
+                            ("c", "unknown_transcript_1"),
+                        ],
+                        1,
+                    )
+                )
+            )
+        reference.combine(reference.source_files(self.d), self.d)
+        self.assertEqual(len(list(rows(self.d / "transcripts.txt"))), 9)
+        with (self.d / "HOST.gtf").open("a") as h:
+            h.write('seq\t.\tCDS\t1\t4\t.\t+\t.\tgene_id "lost";\n')
+        with self.assertRaisesRegex(ValueError, "lost"):
+            reference.combine(reference.source_files(self.d), self.d)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
