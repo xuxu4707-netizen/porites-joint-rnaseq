@@ -1,0 +1,210 @@
+"""Isolated generated DNA-like random strings only. Never opens a user FASTQ."""
+
+import gzip
+import json
+import random
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from core import SPECIES, readjson, require, rows, sha, write
+
+
+def rc(s):
+    return s.translate(str.maketrans("ATCG", "TAGC"))[::-1]
+
+
+def fixture(d):
+    rng = random.Random(8047)
+
+    def dna(n):
+        return "".join(rng.choices("ACGT", k=n))
+
+    cfg = readjson(ROOT / "config/settings.json")
+    cfg.update(
+        threads=2,
+        read_length=75,
+        min_length=45,
+        min_free_gb=0.05,
+        reserve_gb=0.25,
+        memory_gb=6,
+        min_strand_fragments=100,
+        min_set=5,
+    )
+    (d / "settings.json").write_text(json.dumps(cfg))
+    ref = d / "ref"
+    ann = d / "ann"
+    ref.mkdir()
+    ann.mkdir()
+    tr = {}
+    common = dna(600)
+    for sp in SPECIES:
+        seq, gtf, func = [], [], []
+        for j in range(81):
+            gid = f"g{j:03d}"
+            x = common if j == 80 else dna(600)
+            tr[sp + "_" + gid] = x
+            seq.append(x[:300] + "GT" + dna(96) + "AG" + x[300:] + dna(300))
+            for a, b in ((1, 300), (401, 700)):
+                gtf.append(
+                    f'chrA\tsim\texon\t{1000 * j + a}\t{1000 * j + b}\t.\t+\t.\tgene_id "{gid}"; transcript_id "t{j}";'
+                )
+            code = 1 if j < 10 else 2 if j < 20 else 3
+            func.append(
+                [gid, gid, "synthetic", f"GO:100000{code}", f"K0000{code}", "fixture"]
+            )
+        (ref / (sp + ".fa")).write_text(">chrA\n" + "\n".join(seq) + "\n")
+        (ref / (sp + ".gtf")).write_text("\n".join(gtf) + "\n")
+        write(ann / (sp + ".txt"), "original_id name description GO KO source", func)
+    write(
+        ann / "pathways.txt",
+        "KO pathway name level1 level2",
+        [
+            [f"K0000{i}", f"ko0000{i}", f"Term {i}", "Synthetic", "Test"]
+            for i in range(1, 4)
+        ],
+    )
+    (ann / "go-basic.obo").write_text(
+        "[Term]\nid: GO:0008150\nname: root\nnamespace: biological_process\n"
+        + "".join(
+            f"\n[Term]\nid: GO:100000{i}\nname: example {i}\nnamespace: biological_process\nis_a: GO:0008150\n"
+            for i in range(1, 4)
+        )
+    )
+    names = [f"S{i}" for i in range(6)]
+    write(
+        d / "samples.tsv",
+        "sample_id group colony batch",
+        [[s, "A" if i < 3 else "B", f"animal{i % 3}", ""] for i, s in enumerate(names)],
+    )
+    write(
+        d / "comparisons.tsv",
+        "contrast treatment control design",
+        [["B_vs_A", "B", "A", "paired"]],
+    )
+    truth = {}
+    base = {g: rng.randint(22, 95) for g in tr}
+    for i, s in enumerate(names):
+        raw = d / ("first" if i == 0 else "next")
+        raw.mkdir(exist_ok=True)
+        truth[s] = {}
+        with (
+            gzip.open(raw / (s + "_R1.fq.gz"), "wt") as a,
+            gzip.open(raw / (s + "_R2.fq.gz"), "wt") as b,
+        ):
+
+            def emit(name, x):
+                for side, h, z in [(1, a, x[:75]), (2, b, rc(x[-75:]))]:
+                    h.write(f"@{name}/{side}\n{z}\n+\n{'I' * 75}\n")
+
+            for g, x in tr.items():
+                j = int(g[-3:])
+                fold = 6 if (j < 10 and i >= 3) or (10 <= j < 20 and i < 3) else 1
+                n = max(10, round(base[g] * rng.lognormvariate(0, 0.15) * fold))
+                truth[s][g] = 0 if j == 80 else n
+                for k in range(n):
+                    start = rng.choice(
+                        [
+                            rng.randint(30, 90),
+                            rng.randint(115, 175),
+                            rng.randint(325, 395),
+                        ]
+                    )
+                    y = x[start : start + 180]
+                    emit(f"{s}_{g}_{k}", y if k % 2 else rc(y))
+            for k in range(7):
+                emit(s + "_nohit_" + str(k), dna(180))
+    return truth
+
+
+def integration():
+    with tempfile.TemporaryDirectory(prefix="joint_sim_") as folder:
+        d = Path(folder)
+        truth = fixture(d)
+        w = d / "work"
+
+        def cli(*args, fail=False):
+            cmd = [
+                sys.executable,
+                ROOT / "rna.py",
+                "--work",
+                w,
+                "--config",
+                d / "settings.json",
+                *args,
+            ]
+            result = subprocess.run(cmd, cwd=d, check=False)
+            if result.returncode and not fail:
+                for log in sorted(w.rglob("*.log"), key=lambda p: p.stat().st_mtime)[
+                    -3:
+                ]:
+                    print(log, log.read_text(errors="replace")[-2400:])
+            require(
+                (result.returncode != 0) == fail, "unexpected status for " + str(args)
+            )
+
+        cli("reference", "--source", d / "ref")
+        cli("batch", "--raw", d / "first")
+        checkpoint = w / "packs/S0/OK.json"
+        before = sha(checkpoint)
+        cli("batch", "--raw", d / "first")
+        require(sha(checkpoint) == before, "reran valid pack")
+        cli("merge", "--name", "pilot")
+        cli("batch", "--raw", d / "next")
+        cli("verify")
+        for s, expected in truth.items():
+            pack = w / "packs" / s
+            measured = {
+                g: int(n) for g, sp, l, n, t in list(rows(pack / "expression.txt"))[1:]
+            }
+            require(measured.keys() == expected.keys(), "gene loss")
+            for g, v in expected.items():
+                require(measured[g] == v, f"{g}: {measured[g]} != {v}")
+            qc = readjson(pack / "mapping.json")
+            require(qc["cross_species"] > 0 and qc["unmapped"] == 7, qc)
+            require(readjson(pack / "check.json")["strand"] == 0, "strand")
+        cli(
+            "compare",
+            "--name",
+            "final",
+            "--contrast",
+            "B_vs_A",
+            "--samples",
+            d / "samples.tsv",
+            "--comparisons",
+            d / "comparisons.tsv",
+            "--annotation",
+            d / "ann",
+        )
+        cli("verify", "--delivery", "final")
+        dest = w / "deliveries/final/tables"
+        for species in ("03.Host", "04.Symb_C15"):
+            root = dest / species
+            calls = list(rows(root / "03.DEG/B_vs_A/All_gene.DESeq2.txt"))[1:]
+            require(sum(x[-1] == "Up" for x in calls[:10]) >= 8, "missed up")
+            require(sum(x[-1] == "Down" for x in calls[10:20]) >= 8, "missed down")
+            for k, db, term in [
+                ("04.GO", "GO", "GO:1000001"),
+                ("05.KEGG", "KEGG", "ko00001"),
+            ]:
+                sig = list(
+                    rows(root / k / "B_vs_A" / (db + ".enrich.Up.significant.txt"))
+                )
+                require(len(sig) > 1 and sig[1][0] == term, "enrichment")
+        require(
+            all(x.suffix in {".xlsx", ".txt"} for x in dest.rglob("*") if x.is_file()),
+            "file format",
+        )
+        (w / "packs/S0/expression.txt").write_text("damaged")
+        cli("verify", fail=True)
+        print(
+            "SIMULATION PASS: 6 libraries x 162 genes match exact synthetic counts, ambiguity, paired DE, ORA, tamper",
+            flush=True,
+        )
+
+
+if __name__ == "__main__":
+    integration()

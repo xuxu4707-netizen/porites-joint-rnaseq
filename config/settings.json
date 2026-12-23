@@ -1,0 +1,18 @@
+{
+  "threads": 2,
+  "memory_gb": 12,
+  "reserve_gb": 2,
+  "min_free_gb": 10,
+  "sort_mb_per_thread": 384,
+  "read_length": 150,
+  "min_length": 50,
+  "sa_sparse": 2,
+  "strand": "auto",
+  "min_strand_fragments": 1000,
+  "min_count": 10,
+  "min_replicates": 2,
+  "fdr": 0.05,
+  "abs_log2fc": 1.0,
+  "min_set": 10,
+  "max_set": 500
+}

@@ -1,0 +1,16 @@
+*
+!*/
+!*.py
+!*.R
+!*.md
+!*.yml
+!config/*.tsv
+!config/settings.json
+!.gitignore
+!.gitattributes
+!requirements.txt
+data/
+work/
+deliveries/
+.venv/
+__pycache__/
