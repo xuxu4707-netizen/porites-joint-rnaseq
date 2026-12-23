@@ -19,13 +19,21 @@ sel <- rowSums(m>=mincount)>=min(table(meta$group))
 if(sum(sel)<2) stop("Too few eligible genes")
 dds <- DESeqDataSetFromMatrix(m[sel,,drop=FALSE],meta,formula)
 dds <- DESeq(dds,quiet=FALSE,minReplicatesForReplace=Inf)
-if ("betaConv" %in% names(mcols(dds))) stopifnot(all(mcols(dds)$betaConv))
-res <- results(dds, contrast=c("group",treat,ctrl),alpha=alpha,pAdjustMethod="BH")
-stopifnot(identical(rownames(res),rownames(m)[sel]))
+conv <- mcols(dds)$betaConv
+stopifnot(is.logical(conv),length(conv)==nrow(dds))
+conv[is.na(conv)] <- FALSE
+message("non_converged_genes = ",sum(!conv)," / ",length(conv))
+if (!any(conv) || mean(!conv)>0.05) stop("Excessive gene fit failures")
+tested <- sel
+tested[sel] <- conv
+write.table(data.frame(gene_id=rownames(dds)[!conv]),file.path(dirname(args[9]),"nonconverged.txt"),
+            quote=FALSE,row.names=FALSE,sep="\t")
+res <- results(dds[conv,,drop=FALSE], contrast=c("group",treat,ctrl),alpha=alpha,pAdjustMethod="BH")
+stopifnot(identical(rownames(res),rownames(m)[tested]))
 out <- data.frame(gene_id=rownames(m),stringsAsFactors=FALSE)
 for (k in c("baseMean","log2FoldChange","lfcSE","stat","pvalue","padj")){
   out[[k]] <- NA_real_
-  out[[k]][sel] <- res[[k]]
+  out[[k]][tested] <- res[[k]]
 }
 out$status <- "LOW_COUNT"
 out$status[sel] <- "NO_PVALUE"

@@ -1,6 +1,9 @@
 """Explicit stages. No command ever searches the home directory or invokes SSH."""
 
 import argparse
+import gzip
+import hashlib
+import inspect
 import json
 import os
 import re
@@ -42,7 +45,9 @@ def settings(p):
         "configuration keys",
     )
     for k, v in cfg.items():
-        if k in ("adapter_r1", "adapter_r2"):
+        if k == "exclude_span_only":
+            require(type(v) == bool, k)
+        elif k in ("adapter_r1", "adapter_r2"):
             require(isinstance(v, str) and (not v or re.fullmatch("[ACGT]{8,}", v)), k)
         elif k == "strand":
             require(v == "auto" or (type(v) == int and v in (0, 1, 2)), k)
@@ -90,6 +95,7 @@ def small_pack(out, sid, data, fc, bam, pre, ref):
             "fragments": s["tested"][str(s["selected"])],
             "strand": s["selected"],
             "raw": raw,
+            "decoded": readjson(pre / "OK.json")["inputs"]["decoded"],
         },
     )
     for unit in (pre, bam, fc, data):
@@ -114,7 +120,7 @@ def check_duplicates(root, sid=None, raw=()):
             meta["files"]["check.json"] == sha(p / "check.json"),
             "pack metadata changed",
         )
-        for h in info["raw"]:
+        for h in info["raw"] + info.get("decoded", []):
             require(
                 seen.setdefault(h, p.name) == p.name,
                 "duplicate FASTQ: " + p.name + " and " + str(seen[h]),
@@ -122,7 +128,76 @@ def check_duplicates(root, sid=None, raw=()):
 
 
 def dependency(folder):
-    return readjson(folder / "OK.json")["key"]
+    return manifest_id(readjson(folder / "OK.json"))
+
+
+def manifest_id(meta):
+    require(meta["key"] == fingerprint(meta["inputs"]), "input key mismatch")
+    return fingerprint(
+        [
+            meta["key"],
+            {
+                k: v
+                for k, v in meta["files"].items()
+                if not k.endswith(
+                    (".log", "Log.out", "Log.progress.out", "Log.final.out")
+                )
+            },
+        ]
+    )
+
+
+def check_chain(p, meta, check):
+    prev = None
+    prior = None
+    for step in ("clean", "align", "counts", "tpm"):
+        unit = readjson(p / (step + ".manifest.json"))
+        inputs = unit["inputs"]
+        require(
+            all(inputs[k] == meta[k] for k in ("sample", "shared", "tools")),
+            "pack identity mismatch",
+        )
+        if prev:
+            require(inputs[prev] == prior, "broken stage dependency: " + step)
+        else:
+            require(
+                inputs["raw"] == check["raw"] and inputs["decoded"] == check["decoded"],
+                "raw mismatch",
+            )
+        prior = manifest_id(unit)
+        prev = step
+        names = {
+            "clean": ["qc.json"],
+            "align": ["mapping.json", "star.json", "splice.json", "Log.final.out"],
+            "counts": ["strand.json"],
+            "tpm": ["expression.txt"],
+        }[step]
+        for name in names:
+            require(
+                unit["files"][name] == sha(p / name),
+                "pack/source checksum mismatch: " + name,
+            )
+        if step == "counts":
+            strand = readjson(p / "strand.json")
+            require(
+                strand["selected"] == check["strand"]
+                and strand["tested"][str(check["strand"])] == check["fragments"],
+                "strand mismatch",
+            )
+            require(
+                unit["files"][f"fc{check['strand']}.txt.summary"]
+                == sha(p / "fc_summary.txt"),
+                "count summary mismatch",
+            )
+    require(prior == meta["tpm"], "invalid TPM provenance")
+
+
+def decoded_hash(path):
+    h = hashlib.sha256()
+    with gzip.open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def process(root, cfg, ref, sid, pair, tools):
@@ -131,7 +206,9 @@ def process(root, cfg, ref, sid, pair, tools):
     require(raw[0] != raw[1], "identical mate files")
     common = {"sample": sid, "shared": shared(ref, cfg), "tools": tools}
 
-    check_duplicates(root, sid, raw)
+    decoded = [decoded_hash(pair[i]) for i in (1, 2)]
+    require(decoded[0] != decoded[1], "identical decompressed mates")
+    check_duplicates(root, sid, raw + decoded)
     packed = root / "packs" / sid
     if packed.exists():
         require(readjson(packed / "check.json")["raw"] == raw, "changed raw input")
@@ -148,7 +225,7 @@ def process(root, cfg, ref, sid, pair, tools):
         require([sha(pair[i]) for i in (1, 2)] == raw, "input changed during read")
 
     budget(root, cfg, extra_disk=sum(p.stat().st_size for p in pair.values()))
-    pre = stage(dest / "clean", dict(**common, raw=raw), checked_clean)
+    pre = stage(dest / "clean", dict(**common, raw=raw, decoded=decoded), checked_clean)
     bam = stage(
         dest / "align",
         dict(**common, clean=dependency(pre)),
@@ -181,7 +258,18 @@ def shared(ref, cfg):
     return fingerprint(
         [
             dependency(ref),
-            [sha(HERE / x) for x in ("mapping.py", "tpm.R", "core.py", "rna.py")],
+            [sha(HERE / x) for x in ("mapping.py", "tpm.R", "core.py")],
+            [
+                inspect.getsource(fn)
+                for fn in (
+                    process,
+                    small_pack,
+                    dependency,
+                    manifest_id,
+                    decoded_hash,
+                    shared,
+                )
+            ],
             {
                 k: cfg[k]
                 for k in (
@@ -207,6 +295,7 @@ def checkpacks(root, ref, cfg, names):
         p = root / "packs" / token(s)
         meta = verify(p)["inputs"]
         check = readjson(p / "check.json")
+        check_chain(p, meta, check)
         require(
             meta["shared"] == expected and meta["sample"] == check["sample_id"] == s,
             "pack mismatch",
@@ -249,7 +338,13 @@ def export(tmp, packs, ref, cfg, ann, contrast, plan, inputs, species):
         "item value",
         ([k, json.dumps(v, ensure_ascii=False)] for k, v in inputs.items()),
     )
-    for name in ("genes.txt", "transcripts.txt", "contigs.txt"):
+    for name in (
+        "genes.txt",
+        "transcripts.txt",
+        "contigs.txt",
+        "HOST_no_exon.txt",
+        "SYMB_no_exon.txt",
+    ):
         shutil.copyfile(ref / name, info / name)
     write(
         info / "reference.txt",
@@ -406,6 +501,8 @@ def main():
         index_policy = {
             "code": sha(HERE / "reference.py"),
             "nbases": cfg["sa_index_nbases"],
+            "core": sha(HERE / "core.py"),
+            "exclude_span_only": cfg["exclude_span_only"],
             "read_length": cfg["read_length"],
             "sa_sparse": cfg["sa_sparse"],
         }
@@ -432,7 +529,7 @@ def main():
             "reference policy/code changed; use new work root",
         )
         if args.cmd == "batch":
-            pairs = mapping.discover(args.raw.resolve())
+            pairs = mapping.discover(args.raw.resolve(), args.ids)
             ids = args.ids or sorted(pairs)
             require(
                 ids and len(ids) == len(set(ids)), "no samples or duplicate selection"

@@ -40,6 +40,10 @@ if(comparison!=""){
   res <- loadtab(deg,"All_gene.DESeq2.txt")
   keep <- rowSums(C>=mincount)>=min(table(samples$group))
   stopifnot(identical(res$gene_id,cc$gene_id),all((res$status!="LOW_COUNT")==keep))
+  nonconv <- loadtab(deg,"nonconverged.txt")$gene_id
+  stopifnot(all((res$status=="NO_PVALUE")== (keep & res$pvalue=="NA")),
+            all((res$status=="NO_PADJ")== (keep & res$pvalue!="NA" & res$padj=="NA")),
+            all(nonconv %in% res$gene_id[res$status=="NO_PVALUE"]))
   ok <- res$status %in% c("NS","Up","Down")
   stopifnot(identical(ok,res$padj!="NA"))
   lfc <- as.numeric(res$log2FoldChange[ok])
@@ -81,6 +85,11 @@ if(comparison!=""){
       stopifnot(!anyDuplicated(results$term_id),setequal(expected,results$term_id))
       metrics[paste(db,ns,direction,"terms",sep="_")] <- nrow(results)
       if(!nrow(results)){stopifnot(!nrow(sig)); next}
+      linked <- split(mapping$gene_id[mapping$gene_id %in% hits],mapping[[2]][mapping$gene_id %in% hits])
+      for(i in seq_len(nrow(results))){
+        listed <- strsplit(results$gene_ids[i],";",fixed=TRUE)[[1]]
+        stopifnot(!anyDuplicated(listed), setequal(listed,linked[[results$term_id[i]]]))
+      }
       actual <- table(factor(mapping[[2]][mapping$gene_id %in% hits],levels=results$term_id))
       N <- length(bg)
       K <- as.numeric(freq[results$term_id])

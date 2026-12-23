@@ -130,7 +130,7 @@ def integration():
         truth = fixture(d)
         w = d / "work"
 
-        def cli(*args, fail=False):
+        def cli(*args, fail=False, reason=b"checksum/file list mismatch"):
             cmd = [
                 sys.executable,
                 ROOT / "rna.py",
@@ -145,7 +145,7 @@ def integration():
             )
             if fail:
                 require(
-                    b"checksum/file list mismatch" in result.stderr,
+                    reason in result.stderr,
                     "unexpected failure cause",
                 )
             if result.returncode and not fail:
@@ -252,6 +252,46 @@ def integration():
             "file format",
         )
         require(not problems, "raw fragment truth mismatch " + str(problems))
+        # Inject failed fits only into a disposable R copy after DESeq2 fits real synthetic counts.
+        source = (ROOT / "de.R").read_text()
+        needle = "conv <- mcols(dds)$betaConv"
+        require(source.count(needle) == 1, "injection point")
+        for failures in (1, 10):
+            injected = d / "sim_de.R"
+            injected.write_text(
+                source.replace(needle, needle + f"\nconv[seq_len({failures})] <- FALSE")
+            )
+            result = subprocess.run(
+                [
+                    "Rscript",
+                    "--vanilla",
+                    injected,
+                    dest / "03.Host/01.Expression/Gene.counts.txt",
+                    dest / "00.Project_Info/samples.txt",
+                    "B",
+                    "A",
+                    "colony+group",
+                    "0.05",
+                    "1",
+                    "10",
+                    d / "res.txt",
+                    d / "sizes.txt",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if failures == 1:
+                require(result.returncode == 0, result.stderr)
+                bad = list(rows(d / "res.txt"))[1]
+                require(bad[-3:] == ["NA", "NA", "NO_PVALUE"], "bad fit not isolated")
+            else:
+                require(
+                    result.returncode != 0
+                    and "Excessive gene fit failures" in result.stderr,
+                    "unsafe fit accepted",
+                )
+        print("Injected single and excessive failed fits: PASS")
         # Only the small packs and the same reference are needed for a new merge.
         (w / "samples").rename(d / "offline_intermediates")
         cfg = readjson(d / "settings.json")
@@ -275,6 +315,11 @@ def integration():
                 )
         (w / "packs/S0/expression.txt").write_text("damaged")
         cli("verify", fail=True)
+        outer = w / "packs/S0/OK.json"
+        modified = readjson(outer)
+        modified["files"]["expression.txt"] = sha(w / "packs/S0/expression.txt")
+        outer.write_text(json.dumps(modified))
+        cli("verify", fail=True, reason=b"pack/source checksum mismatch")
         print(
             "SIMULATION PASS: 6 libraries x 162 genes match exact synthetic counts, ambiguity, paired DE, ORA, tamper",
             flush=True,

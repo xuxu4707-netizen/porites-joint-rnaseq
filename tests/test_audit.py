@@ -13,6 +13,71 @@ from rna import check_duplicates
 
 
 class Audit(unittest.TestCase):
+    def test_resource_models(self):
+        from mapping import align_disk
+        from reference import index_budget
+
+        self.assertEqual(index_budget([1, 15, 16], 4, 2, 2)[0], 64)
+        self.assertLess(index_budget([33432] * 34695, 15, 13, 2)[2], 18 * 2**30)
+        self.assertEqual(align_disk(5_000_000_000, 12_000_000_000), 30_000_000_000)
+
+    def test_gff_hierarchy(self):
+        src = self.d / "ref.gff3"
+        dest = self.d / "output.gtf"
+        src.write_text(
+            "".join(
+                f"x\t.\t{kind}\t1\t20\t.\t+\t.\t{attr}\n"
+                for kind, attr in [
+                    ("gene", "ID=g"),
+                    ("five_prime_UTR", "ID=u;Parent=g"),
+                    ("primary_transcript", "ID=t;Parent=g"),
+                    ("miRNA", "ID=m;Parent=t"),
+                    ("exon", "Parent=m"),
+                ]
+            )
+        )
+        gff_to_gtf(src, dest)
+        self.assertIn('gene_id "g"; transcript_id "m";', dest.read_text())
+        src.write_text(src.read_text().replace("Parent=t", "Parent=m"))
+        with self.assertRaisesRegex(ValueError, "cyclic"):
+            gff_to_gtf(src, self.d / "cycle.gtf")
+
+    def test_span_only(self):
+        import reference
+
+        for sp in ("HOST", "SYMB"):
+            (self.d / (sp + ".fa")).write_text(">x\nACGT\n")
+            (self.d / (sp + ".gtf")).write_text(
+                'x\t.\texon\t1\t2\t.\t+\t.\tgene_id "a"; transcript_id "t";\nx\t.\tgene\t3\t4\t.\t+\t.\tgene_id "b";\n'
+            )
+        files = reference.source_files(self.d)
+        with self.assertRaises(ValueError):
+            reference.combine(files, self.d)
+        reference.combine(files, self.d, True)
+        self.assertIn("HOST_b", (self.d / "HOST_no_exon.txt").read_text())
+        with files["HOST.gtf"].open("a") as fp:
+            fp.write('x\t.\tCDS\t3\t4\t.\t+\t.\tgene_id "b";\n')
+        with self.assertRaises(ValueError):
+            reference.combine(files, self.d, True)
+
+    def test_fingerprints(self):
+        import gzip
+
+        from core import fingerprint
+        from rna import decoded_hash, manifest_id
+
+        a = self.d / "a.gz"
+        b = self.d / "b.gz"
+        a.write_bytes(gzip.compress(b"paired", mtime=1))
+        b.write_bytes(gzip.compress(b"paired", mtime=2))
+        self.assertEqual(decoded_hash(a), decoded_hash(b))
+        meta = {"inputs": {}, "key": fingerprint({}), "files": {"table": "a"}}
+        first = manifest_id(meta)
+        meta["finished_utc"] = 123
+        self.assertEqual(first, manifest_id(meta))
+        meta["files"]["table"] = "b"
+        self.assertNotEqual(first, manifest_id(meta))
+
     def test_refseq_placeholders(self):
         import reference
 
@@ -96,6 +161,7 @@ class Audit(unittest.TestCase):
             (self.d / f).touch()
         self.assertEqual(set(discover(self.d)), {"X", "Y"})
         (self.d / "lost.fq.gz").touch()
+        self.assertEqual(set(discover(self.d, ["X"])), {"X"})
         with self.assertRaises(ValueError):
             discover(self.d)
 

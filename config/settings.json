@@ -8,6 +8,7 @@
   "min_length": 50,
   "adapter_r1": "",
   "adapter_r2": "",
+  "exclude_span_only": false,
   "sa_sparse": 2,
   "sa_index_nbases": 13,
   "strand": "auto",

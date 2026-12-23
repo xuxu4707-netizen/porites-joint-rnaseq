@@ -23,7 +23,7 @@ from core import (
 )
 
 
-def discover(raw):
+def discover(raw, ids=None):
     pairs = {}
     for p in sorted(raw.iterdir()):
         match = re.fullmatch(r"(.+?)_(?:R)?([12])(?:_001)?\.f(?:ast)?q\.gz", p.name)
@@ -32,10 +32,14 @@ def discover(raw):
             and p.is_file()
             and re.search(r"\.f(?:ast)?q(?:\.gz)?$", p.name, re.IGNORECASE)
         ):
+            if ids:
+                continue
             raise ValueError("unrecognized FASTQ: " + p.name)
         if not match or not p.is_file():
             continue
         sample, side = token(match[1]), int(match[2])
+        if ids and sample not in ids:
+            continue
         pair = pairs.setdefault(sample, {})
         require(side not in pair, f"duplicate file for {sample} R{side}")
         pair[side] = p
@@ -234,13 +238,23 @@ def select_bam(bam, filtered, log, expected):
     return dict(counts)
 
 
+def align_disk(compressed, bases):
+    return max(compressed * 6, (bases * 5 + 1) // 2)
+
+
 def align(cleaned, ref, out, cfg):
     idx = ref / "index"
     size = sum((idx / x).stat().st_size for x in ("Genome", "SA", "SAindex"))
     threads = cfg["threads"]
     mem = cfg["sort_mb_per_thread"]
     budget(
-        out, cfg, size + 2**31, readjson(cleaned / "qc.json")["clean_total_bases"] * 8
+        out,
+        cfg,
+        size + 2**31,
+        align_disk(
+            sum(p.stat().st_size for p in cleaned.glob("*.gz")),
+            readjson(cleaned / "qc.json")["clean_total_bases"],
+        ),
     )
     log = out / "tools.log"
     run(
@@ -295,7 +309,12 @@ def align(cleaned, ref, out, cfg):
         if k.startswith(("Number of", "Uniquely mapped", "% of"))
     }
     save(out / "star.json", keep)
-    budget(out, cfg, (threads + 1) * mem * 2**20 + 256 * 2**20)
+    budget(
+        out,
+        cfg,
+        (threads + 1) * mem * 2**20 + 256 * 2**20,
+        (out / "Aligned.out.bam").stat().st_size * 3.5,
+    )
     src, names, filtered = (
         out / "Aligned.out.bam",
         out / "names.bam",
@@ -329,6 +348,10 @@ def align(cleaned, ref, out, cfg):
             sp = fields[0].split("_", 1)[0]
             require(sp in SPECIES and len(fields) == 9, "bad splice table")
             splice[sp + "_junctions"] += 1
+            if fields[4] in ("1", "2", "3", "4", "5", "6"):
+                splice[
+                    sp + "_" + ("GT_AG", "GC_AG", "AT_AC")[(int(fields[4]) - 1) // 2]
+                ] += 1
             splice[sp + "_annotated"] += int(fields[5])
             splice[sp + "_noncanonical"] += int(fields[4] == "0")
             splice[sp + "_unique_support"] += int(fields[6])
@@ -337,7 +360,15 @@ def align(cleaned, ref, out, cfg):
         {
             s + "_" + k: splice[s + "_" + k]
             for s in SPECIES
-            for k in ["junctions", "annotated", "noncanonical", "unique_support"]
+            for k in [
+                "GT_AG",
+                "GC_AG",
+                "AT_AC",
+                "junctions",
+                "annotated",
+                "noncanonical",
+                "unique_support",
+            ]
         },
     )
     save(out / "mapping.json", qc)

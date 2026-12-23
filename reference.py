@@ -44,7 +44,7 @@ def clean_id(x):
     return x
 
 
-def combine(files, out):
+def combine(files, out, exclude_span_only=False):
     lengths, genes, trans = {}, {}, {}
     exons = defaultdict(list)
     with (
@@ -76,6 +76,7 @@ def combine(files, out):
             require(seq and min(lengths.values()) > 0, "missing/empty sequence")
             before = len(genes)
             declared = set()
+            models = set()
             fallback = []
             with opened(files[sp + ".gtf"]) as f:
                 for i, line in enumerate(f, 1):
@@ -99,6 +100,8 @@ def combine(files, out):
                             err + " missing or duplicate gene_id",
                         )
                         declared.add(prefix + clean_id(declared_ids[0]))
+                        if a[2] in ("CDS", "transcript"):
+                            models.add(prefix + declared_ids[0])
                     if a[2] != "exon":
                         continue
                     require(a[6] in ("+", "-"), err + " exon strand")
@@ -141,8 +144,16 @@ def combine(files, out):
                     print(*a, sep="\t", file=gtf)
             require(len(genes) > before, sp + " has no exons")
             missing = declared - genes.keys()
+            write(
+                out / (sp + "_no_exon.txt"),
+                "gene_id reason",
+                (
+                    (g, "model_without_exon" if g in models else "span_only")
+                    for g in sorted(missing)
+                ),
+            )
             require(
-                not missing,
+                not missing or (exclude_span_only and not missing & models),
                 f"{sp} declared genes with no exons: {len(missing)} {sorted(missing)[:8]}",
             )
             write(out / (sp + "_unlinked.txt"), "gene_id transcript_id line", fallback)
@@ -156,20 +167,33 @@ def combine(files, out):
     return sum(lengths.values()), len(lengths)
 
 
+def index_budget(lengths, chrom, sa, sparse):
+    block = 1 << chrom
+    # Round each contig separately, including a guard bin at exact multiples.
+    padded = sum((n // block + 1) * block for n in lengths)
+    bits = max(32, (2 * padded).bit_length() + 1)
+    suffix = (2 * padded * bits + 8 * sparse - 1) // (8 * sparse)
+    index_bytes = padded + suffix + 8 * 4**sa
+    return padded, index_bytes, index_bytes + 3 * 2**30
+
+
 def index(files, out, cfg):
-    total, nseq = combine(files, out)
+    total, nseq = combine(files, out, cfg["exclude_span_only"])
     idx = out / "index"
     idx.mkdir()
     sa = min(cfg["sa_index_nbases"], max(2, int(math.log2(total) / 2 - 1)))
-    chrom = min(18, max(4, int(math.log2(total / nseq))))
-    padded = total + nseq * (1 << chrom)
-    estimate = padded * (2 + 12 / cfg["sa_sparse"]) + 8 * 4**sa + 2**30
+    chrom = min(18, max(4, int(math.log2(max(total / nseq, cfg["read_length"])))))
+    with (out / "contigs.txt").open(encoding="utf8") as fp:
+        next(fp)
+        padded, size, estimate = index_budget(
+            [int(line.split()[-1]) for line in fp], chrom, sa, cfg["sa_sparse"]
+        )
     write(
         out / "estimate.txt",
-        "bases contigs padded_upper sa_index_nbases ram_estimate",
-        [[total, nseq, padded, sa, int(estimate)]],
+        "bases contigs padded_estimate sa_index_nbases index_estimate ram_estimate",
+        [[total, nseq, padded, sa, size, int(estimate)]],
     )
-    cap = budget(out, cfg, int(estimate), int(estimate * 1.5))
+    cap = budget(out, cfg, int(estimate), int(size * 1.5) + 2**30)
     run(
         out / "tools.log",
         [

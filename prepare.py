@@ -31,17 +31,38 @@ def gff_to_gtf(src, dest):
             g = clean_id(unquote(d["ID"]))
             require(g not in genes, "duplicate gene " + g)
             genes.add(g)
+    parents = {}
+    coding = set()
     for a, d in entries():
+        if a[2] == "CDS":
+            require("Parent" in d, "CDS without parent")
+            coding.update(unquote(v) for v in d["Parent"].split(","))
         if (
-            a[2] not in ("exon", "CDS", "gene", "pseudogene")
-            and "ID" in d
-            and "Parent" in d
+            a[2] in ("gene", "pseudogene", "CDS", "exon")
+            or "ID" not in d
+            or "Parent" not in d
         ):
-            g = unquote(d["Parent"])
-            if g in genes:
-                t = clean_id(unquote(d["ID"]))
-                require(t not in transcripts, "duplicate transcript " + t)
-                transcripts[t] = g
+            continue
+        tid = clean_id(unquote(d["ID"]))
+        ps = tuple(unquote(v) for v in d["Parent"].split(","))
+        require(
+            tid not in genes and parents.setdefault(tid, ps) == ps,
+            "conflicting parent " + tid,
+        )
+
+    def resolve(t):
+        trail = set()
+        while t not in genes:
+            require(
+                t not in trail and len(parents.get(t, ())) == 1,
+                "missing, cyclic or ambiguous parent " + t,
+            )
+            trail.add(t)
+            t = parents[t][0]
+        return t
+
+    for t in coding:
+        resolve(t)
     n = 0
     seen = set()
     used = set()
@@ -61,7 +82,8 @@ def gff_to_gtf(src, dest):
                     )
                     transcripts[t2] = t
                     t = t2
-                require(t in transcripts, "exon lacks unambiguous transcript: " + t)
+                if t not in transcripts:
+                    transcripts[t] = resolve(t)
                 g = transcripts[t]
                 seen.add(g)
                 used.add(t)
@@ -70,7 +92,7 @@ def gff_to_gtf(src, dest):
                 n += 1
         require(n > 0, "no exons")
     missing = genes - seen
-    unused = set(transcripts) - used
+    unused = coding - genes - used
     require(
         not missing and not unused,
         f"unrepresented genes={len(missing)} {sorted(missing)[:8]}, transcripts={len(unused)} {sorted(unused)[:8]}; inspect {tmp}",
@@ -110,7 +132,13 @@ def emapper(src, mapping, dest):
                 "eggNOG-mapper",
             ]
     require(hits and not dest.exists(), "no entries or output already exists")
-    write(dest, "original_id name description GO KO source", hits.values())
+    tmp = dest.with_name(dest.name + ".partial-" + uuid.uuid4().hex)
+    write(
+        tmp,
+        "original_id name description GO KO source",
+        (["" if v == "-" else v for v in row] for row in hits.values()),
+    )
+    tmp.rename(dest)
     print("annotated", len(hits), "unmatched representatives", len(ids) - len(hits))
 
 

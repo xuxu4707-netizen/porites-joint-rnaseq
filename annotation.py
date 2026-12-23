@@ -20,7 +20,7 @@ def read_go(p):
             "cellular_component": "CC",
         }
         tid = b["id"]
-        terms[tid] = (ns[b["namespace"]], b["name"], b["parents"])
+        terms[tid] = (ns[b["namespace"]], b["name"], b["parents"], b["is_a"])
         for alt in b["aliases"]:
             aliases[alt] = tid
 
@@ -30,12 +30,15 @@ def read_go(p):
             if line.startswith("["):
                 finish(block)
                 block = (
-                    {"parents": set(), "aliases": set()} if line == "[Term]" else None
+                    {"parents": set(), "aliases": set(), "is_a": set()}
+                    if line == "[Term]"
+                    else None
                 )
             elif block is not None and ": " in line:
                 k, v = line.split(": ", 1)
                 if k == "is_a":
                     block["parents"].add(v.split()[0])
+                    block["is_a"].add(v.split()[0])
                 elif k == "relationship" and v.startswith("part_of "):
                     block["parents"].add(v.split()[1])
                 elif k == "alt_id":
@@ -105,7 +108,7 @@ def annotate(root, sp, ids, out):
             gos.update(ancestors(t) - roots)
         for t in gos:
             go2[t].add(g)
-            if any(terms[r][0] == terms[t][0] for r in terms[t][2] & roots):
+            if any(terms[r][0] == terms[t][0] for r in terms[t][3] & roots):
                 level[t].add(g)
         for k in ko[g]:
             require(re.fullmatch("K[0-9]{5}", k), "bad KO " + k)
