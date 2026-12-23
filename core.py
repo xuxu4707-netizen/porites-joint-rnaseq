@@ -163,8 +163,14 @@ def stage(folder, inputs, build):
         tmp / "OK.json",
         {"key": key, "inputs": inputs, "files": manifest, "finished_utc": time.time()},
     )
+    publish_directory(tmp, folder)
+    print("PASS", folder, flush=True)
+    return folder
+
+
+def publish_directory(tmp, folder):
     if os.name == "posix":
-        for path in [*tmp.rglob("*"), tmp]:
+        for path in [*sorted(tmp.rglob("*"), key=lambda p: -len(p.parts)), tmp]:
             if path.is_file() or path.is_dir():
                 fd = os.open(path, os.O_RDONLY)
                 try:
@@ -178,8 +184,6 @@ def stage(folder, inputs, build):
             os.fsync(fd)
         finally:
             os.close(fd)
-    print("PASS", folder, flush=True)
-    return folder
 
 
 @contextlib.contextmanager
@@ -212,9 +216,10 @@ def available():
             inactive = 0
             stat = (cg / used).with_name("memory.stat")
             if stat.is_file():
+                stats = stat.read_text()
                 m = re.search(
-                    r"^(?:total_)?inactive_file\s+(\d+)", stat.read_text(), re.MULTILINE
-                )
+                    r"^total_inactive_file\s+(\d+)", stats, re.MULTILINE
+                ) or re.search(r"^inactive_file\s+(\d+)", stats, re.MULTILINE)
                 if m:
                     inactive = int(m[1])
             values.append(

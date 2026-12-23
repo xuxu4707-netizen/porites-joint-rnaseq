@@ -313,6 +313,38 @@ def integration():
                     ),
                     "changed after reassembly",
                 )
+        # Compare a fresh one-batch run and three shuffled pairs against 1+5.
+        import shutil
+
+        libraries = d / "all"
+        libraries.mkdir()
+        for path in [*(d / "first").glob("*.gz"), *(d / "next").glob("*.gz")]:
+            shutil.copyfile(path, libraries / path.name)
+        initial = w
+        for label, batches in (
+            ("once", [list(truth)]),
+            ("pairs", [["S5", "S1"], ["S0", "S4"], ["S3", "S2"]]),
+        ):
+            w = d / label
+            shutil.copytree(initial / "reference", w / "reference")
+            for batch in batches:
+                cli("batch", "--raw", libraries, "--ids", *batch)
+            cli("merge", "--name", "merged", "--plan", d / "samples.tsv")
+            for species in ("03.Host", "04.Symb_C15"):
+                for filename in ("Gene.counts.txt", "Gene.TPM.txt"):
+                    require(
+                        sha(dest / species / "01.Expression" / filename)
+                        == sha(
+                            w
+                            / "deliveries/merged/tables"
+                            / species
+                            / "01.Expression"
+                            / filename
+                        ),
+                        "batch drift",
+                    )
+        print("One batch, 1+5 and shuffled 2+2+2: identical counts and TPM")
+        w = initial
         (w / "packs/S0/expression.txt").write_text("damaged")
         cli("verify", fail=True)
         outer = w / "packs/S0/OK.json"

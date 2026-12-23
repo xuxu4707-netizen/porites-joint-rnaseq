@@ -7,7 +7,7 @@ import shutil
 import uuid
 from pathlib import Path
 
-from core import lock, require, sha, token, verify
+from core import lock, publish_directory, require, sha, token, verify
 
 
 def copy_unit(src, dest):
@@ -31,7 +31,7 @@ def copy_unit(src, dest):
         "copy failed validation",
     )
     require(not dest.exists(), "destination already exists")
-    temp.rename(dest)
+    publish_directory(temp, dest)
     print("COPY VERIFIED", dest, digest)
 
 

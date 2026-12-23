@@ -490,10 +490,10 @@ def main():
         "use a work path without whitespace",
     )
     with lock(root):
-        for p in root.glob("**/.partial-*"):
-            print("check incomplete work", p, file=sys.stderr)
-        for p in root.glob("**/.*.partial-*"):
-            print("check incomplete work", p, file=sys.stderr)
+        for p in root.rglob("*.partial-*"):
+            if p.is_dir() and p.name.startswith("."):
+                size = sum(q.stat().st_size for q in p.rglob("*") if q.is_file())
+                print("check incomplete work", p, size, "bytes", file=sys.stderr)
         if args.cmd == "verify" and args.delivery:
             verify(root / "deliveries" / token(args.delivery))
             print("VERIFIED delivery", args.delivery)
