@@ -43,6 +43,9 @@ if(comparison!=""){
   ok <- res$status %in% c("NS","Up","Down")
   stopifnot(identical(ok,res$padj!="NA"))
   lfc <- as.numeric(res$log2FoldChange[ok])
+  se <- as.numeric(res$lfcSE[ok])
+  wald <- as.numeric(res$stat[ok])
+  stopifnot(all(is.finite(se)),all(se>0),all(abs(wald-lfc/se)<1e-6*pmax(1,abs(wald))))
   adj <- as.numeric(res$padj[ok])
   cutoff <- as.numeric(args[8])
   stopifnot(all(is.finite(lfc)),all(adj>=0 & adj<=1),

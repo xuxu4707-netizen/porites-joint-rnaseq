@@ -97,6 +97,13 @@ class Extensions(unittest.TestCase):
             [["HOST_a", 500000, "NA"], ["HOST_b", 500000, "NA"]],
         )
         verify_expression()
+        for invalid in (
+            [["HOST_a", 500000, "NA"]],
+            [["HOST_a", 500000, "bad"], ["HOST_b", 500000, "NA"]],
+        ):
+            write(expr / "Gene.TPM.txt", "gene_id S1 S2", invalid)
+            with self.assertRaises(RuntimeError):
+                verify_expression()
         write(
             expr / "Gene.TPM.txt",
             "gene_id S1 S2",

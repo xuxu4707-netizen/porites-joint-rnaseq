@@ -215,8 +215,12 @@ def matrices(sp, out, packs, refgenes, ann, contrast, plan, cfg):
                 s,
                 sum(counts[s].values()),
                 sum(x > 0 for x in counts[s].values()),
-                sum((x or 0) >= 1 for x in tpms[s].values()),
-                sum((x or 0) >= 10 for x in tpms[s].values()),
+                sum(x >= 1 for x in tpms[s].values())
+                if sum(counts[s].values())
+                else "NA",
+                sum(x >= 10 for x in tpms[s].values())
+                if sum(counts[s].values())
+                else "NA",
                 math.fsum(tpms[s].values()) if sum(counts[s].values()) else "NA",
             ]
             for s in samples
