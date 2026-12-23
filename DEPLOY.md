@@ -1,6 +1,6 @@
 # VPS 部署、分批运行与恢复
 
-> 请先阅读 [第二轮修订和试运行边界](ROUND2.md)。本页与第二轮说明不一致之处以第二轮为准。
+> 当前稳定版为 [v1.0.0](RELEASE.md)。首次部署请先核验版本和运行环境，只用合成数据测试。
 
 ## 1. 交给 Grok Bot 或服务器操作者的任务边界
 
@@ -16,6 +16,7 @@ free -h
 df -h
 git clone git@github.com:xuxu4707-netizen/porites-joint-rnaseq.git
 cd porites-joint-rnaseq
+git switch --detach v1.0.0
 git rev-parse HEAD
 git status --short
 ```
@@ -41,7 +42,7 @@ Rscript --vanilla -e 'print(sessionInfo()); print(packageVersion("DESeq2"))'
 /usr/bin/python3 tests/simulate.py
 ```
 
-如果某个软件包在目标架构无候选版本，暂停在环境准备阶段。改用该平台原生受支持的发行版或编译环境后重新测试。Python 至少 3.10，建议 3.12。使用独立 Python 环境时可用 `python3 -m pip install -r requirements.txt` 安装两个 Python 依赖。R 还需 DESeq2，Linux 还需上述比对及计数程序。单独装 Python 依赖无法运行全部流程。
+如果某个软件包在目标架构无候选版本，暂停在环境准备阶段。改用该平台原生受支持的发行版或编译环境后重新测试。Python 至少 3.10，建议 3.12。使用独立 Python 环境时可用 `python3 -m pip install -r requirements.txt` 安装两个 Python 依赖。R 还需 DESeq2，Linux 还需上述比对及计数程序。单独装 Python 依赖无法运行全部流程。新版本请用独立工作根目录，不复用试验版产生的小包。
 
 检查 `SIMULATION PASS` 且退出码为 0。只有模拟测试可在没有实验元数据的情况下做完整测试。示例中的 A、B 和 S0–S5 都是随机模拟标签。
 
@@ -56,6 +57,7 @@ Rscript --vanilla -e 'print(sessionInfo()); print(packageVersion("DESeq2"))'
 | reserve_gb | 4 | 留给操作系统和其他进程 |
 | min_free_gb | 10 | 额外磁盘余量，不含估算的本阶段新增文件 |
 | sort_mb_per_thread | 384 | samtools 名称排序每线程内存参数 |
+| exclude_span_only | false | 仅用于建库读取 GTF 时排除已审阅的孤立基因跨度。单独的 GFF3 转换使用命令行开关，详见 METHODS.md |
 | sa_index_nbases | 13 | STAR 索引前缀长度上限，小基因组按长度自动下调 |
 | sa_sparse | 2 | STAR 后缀数组稀疏度。内存紧张可在新工作区试 3 或 4，需重建索引并比较模拟结果 |
 | read_length | 150 | 主要原始读长，建索引时 sjdbOverhang 取该值减一 |
@@ -116,7 +118,7 @@ echo "$!" > "$D/logs/$tag.pid"
 - `counts` 保存计数原件、模式选择与输入表。`tpm` 保存表达表和日志。`packs/<ID>` 是跨批合并所需小包。`deliveries/<LABEL>/tables` 为最终文件。
 - 每阶段写独立 `.partial-随机编号` 目录，运行、校验、散列成功才写 `OK.json` 并改名。中断后检查末尾日志、磁盘和内存，修复环境后重复同一命令。中断目录不会被当作成功。原始输入、完整 BAM 和失败现场均不自动删除。
 - 如果已发布目录哈希或参数不符，拒绝覆盖。先找出变更来源，从经过核验的备份恢复，或另建工作目录。只有未发布的失败阶段会重建。保留相同名称的旧结果时请勿强行改写 OK 文件。
-- 索引依据 reference.py、读长、参考文件、STAR、稀疏度及前缀长度校验。下游富集代码变动不再使索引失效。已验收 auto 小包允许锁定为原先实际选中的链方向。改变 DE 阈值只需另取交付名称。重新构建的同序列索引不一定有相同运行记录，跨机器请复制原始已验收 reference。
+- 索引依据 reference.py、core.py、exclude_span_only、读长、参考文件、STAR、稀疏度及前缀长度校验。下游富集代码变动不再使索引失效。已验收 auto 小包允许锁定为原先实际选中的链方向。改变 DE 阈值只需另取交付名称。重新构建的同序列索引不一定有相同运行记录，跨机器请复制原始已验收 reference。
 
 ## 6. 归档与 Drive
 

@@ -1,6 +1,12 @@
 # 合成测试与复核记录（原版历史基线，修订见 AUDIT.md）
 
-> 请先阅读 [第二轮修订和试运行边界](ROUND2.md)。本页与第二轮说明不一致之处以第二轮为准。
+> 当前稳定版为 [v1.0.0](RELEASE.md)。首次部署请先核验版本和运行环境，只用合成数据测试。
+
+## v1.0.0 回归范围
+
+[定版代码 Linux 测试](https://github.com/xuxu4707-netizen/porites-joint-rnaseq/actions/runs/51280523643) 使用真实分析工具和生成的双端片段。当前有 33 项单元及故障测试，再执行 tests/simulate.py。前三轮的 29 项已有测试继续运行，新增 tests/test_release.py 检查 GFF3 显式排除、禁止绕过、已验收样本复用和异常可用性标志。独立 R 复核对重复及超限的未收敛列表分别注入故障。篡改 usable 并重写外层清单后仍须被拦截。测试还核对单批、1+5、打乱顺序的 2+2+2 两物种表达矩阵。差异与富集在 1+5 工作区完成。
+
+以下为早期基线记录，保留作历史对照。
 
 ## 已执行范围
 
@@ -61,7 +67,7 @@
 ```bash
 python3 -m unittest discover -s tests -v
 python3 tests/simulate.py
-git diff --exit-code 6a0726509f2a7587161fb3282a7c15172494ec7b HEAD -- . ':(exclude)*.md'
+git diff --exit-code d46767e0360cfe9f9300c3d1c41db3cf0aec052f HEAD -- . ':(exclude)*.md'
 ```
 
 若 HEAD 已包含后续程序修改，请核对该版本对应的工作流。测试依赖系统发行版软件包，版本可能更新，需重新记录版本。可以在 Actions 页面手动触发 Synthetic dual RNA-seq。工作流仅读取自己的仓库，不连接实验服务器和网盘。

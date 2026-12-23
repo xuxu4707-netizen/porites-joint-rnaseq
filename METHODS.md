@@ -1,6 +1,6 @@
 # 输入规范、统计口径和错误防护
 
-> 请先阅读 [第二轮修订和试运行边界](ROUND2.md)。本页与第二轮说明不一致之处以第二轮为准。
+> 当前稳定版为 [v1.0.0](RELEASE.md)。首次部署请先核验版本和运行环境，只用合成数据测试。
 
 ## 1. 适用范围与输入
 
@@ -24,7 +24,17 @@ python3 prepare.py gff3 /data/dual/annotations/host.gff3.gz /data/dual/source/HO
 python3 prepare.py gff3 /data/dual/annotations/symb.gff3.gz /data/dual/source/SYMB.gtf
 ```
 
-转换器仅支持 gene 或 pseudogene 经多层 Parent 关系至 exon，也能将直接挂在基因上的外显子逐条隔离，解析 ID 和 Parent，允许单个外显子归属于多个不同转录本。输出保留原始 gene feature 的 ID，含原前缀。无 exon 的基因、没有明确父关系或多义归属会失败。GTF 显式空 transcript_id 将逐外显子赋隔离 ID，见 reference 下的 *_unlinked.txt。不会把 CDS 自动当作全长外显子。转换后请比较转换日志与 `genes.txt`、`transcripts.txt`，特别检查没有建模外显子的基因和非编码 RNA 覆盖。不要为追求高分配率而混用不同版本注释。
+转换器仅支持 gene 或 pseudogene 经多层 Parent 关系至 exon，也能将直接挂在基因上的外显子逐条隔离，解析 ID 和 Parent，允许单个外显子归属于多个不同转录本。输出保留原始 gene feature 的 ID，含原前缀。默认阻断无 exon 的基因、没有明确父关系或多义归属。GTF 显式空 transcript_id 将逐外显子赋隔离 ID，见 reference 下的 *_unlinked.txt。不会把 CDS 自动当作全长外显子。转换后请比较转换日志与 `genes.txt`、`transcripts.txt`，特别检查没有建模外显子的基因和非编码 RNA 覆盖。不要为追求高分配率而混用不同版本注释。
+
+### 只有基因跨度的记录
+
+先按默认方式转换，检查错误中指出的临时审计表。仅在核实记录确实没有子特征、没有可定量外显子时，才在新的输出路径显式启用以下选项。
+
+```bash
+python3 prepare.py gff3 /data/dual/annotations/symb.gff3.gz /data/dual/source/SYMB.gtf --exclude-span-only
+```
+
+成功时另存 `SYMB.gtf.no_exon.txt`，记录原始 ID、类型、坐标、链、原因和操作，无排除项时仅有表头。失败时检查 `.partial-*` 旁的同名审计表。保留原 GFF3、生成的 GTF 和审计表。GFF3 开关只允许没有任何直接子特征的 gene 或 pseudogene 被排除，不能绕过 CDS、转录本或其他子特征，也不能自动修补 exon 的缺失 Parent。全部基因均无可用外显子时仍拒绝转换。已有 GTF 时用 settings.json 的 `exclude_span_only`，它与转换开关互不联动，参见 [部署说明](DEPLOY.md)。
 
 联合索引仅使用外显子模型，两物种 contig、gene、transcript 增加 `HOST_`、`SYMB_` 前缀。共享同一原始名称不会互相覆盖。基因长度为全部转录本同一基因的外显子坐标并集长度，闭区间，非重复区域只算一次。用独立计算结果与 featureCounts 输出的 Length 逐基因比较。
 
@@ -85,4 +95,4 @@ python3 prepare.py emapper /data/dual/SYMB.emapper.annotations /data/dual/annota
 - GO 与 KEGG 各自取具有有效校正 P 值且具有对应数据库映射的基因作[背景](https://geneontology.org/docs/go-enrichment-analysis/)。All、Up、Down 独立检验。成员数按背景交集计算，默认 `min_set=10`、`max_set=500`，包含边界。在同物种、同一比较、同一数据库、同一方向内校正，GO 在 BP、MF、CC 内各自构建背景并分别校正，结果位于各自的子目录。无命中项也纳入有目标基因时的校正。无可映射目标时输出空表和审计计数。
 - 超几何上尾概率 P(X≥x)。x 为命中基因数，n 为目标列表与背景交集数，K 为条目在背景中的成员数，N 为背景总数。GeneRatio=x/n，BgRatio=K/N，RichFactor=x/K，FoldEnrichment=(x/n)/(K/N)。显著条目按 FDR 严格小于阈值筛选。属于常规过度代表检验，未校正基因长度导致的检出偏差。
 - Level 2 约定三大 GO 根为第一级，直接 is_a 子类为第二级。按传播后的基因集合统计上下调数，允许同一基因进入多个分类并在每个分类内去重。这些是分类统计，不按富集显著性筛选。
-- 交付验收由 `verify.R` 回读输出表，复核基因级 TPM、预过滤、有效 P 值的 BH 校正、方向子表成员和 GO/KEGG 命中数、上尾概率、显著集合。它不重新估计 STAR 比对或 DESeq2 离散度。软件自检不能代替实验设计核对。
+- 交付验收由 `verify.R` 回读输出表，复核基因级 TPM、预过滤、有效 P 值的 BH 校正、方向子表成员和 GO/KEGG 命中数、上尾概率、显著集合。另核验未收敛清单无重复、占预过滤合格基因不超过 5%，且清单中的 ID 均为 NO_PVALUE。归档小包的 usable 必须与每物种已分配片段数是否大于零相符。它不重新估计 STAR 比对或 DESeq2 离散度。软件自检不能代替实验设计核对。
