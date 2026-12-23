@@ -156,7 +156,7 @@ def matrices(sp, out, packs, refgenes, ann, contrast, plan, cfg):
         if total:
             require(
                 all(
-                    tt[g] != None
+                    tt[g] is not None
                     and math.isclose(
                         tt[g],
                         cc[g] * 1e6 / refgenes[g][1] / total,
@@ -175,7 +175,7 @@ def matrices(sp, out, packs, refgenes, ann, contrast, plan, cfg):
     hdr = ["gene_id"] + samples
 
     def vals(g):
-        return [tpms[s][g] if tpms[s][g] != None else "NA" for s in samples]
+        return [tpms[s][g] if tpms[s][g] is not None else "NA" for s in samples]
 
     write(
         expr / "Gene.counts.txt",

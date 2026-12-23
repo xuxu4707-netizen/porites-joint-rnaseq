@@ -4,7 +4,8 @@
 !*.R
 !*.md
 !*.yml
-!config/*.tsv
+!config/samples.tsv
+!config/contrasts.tsv
 !config/settings.json
 !.gitignore
 !.gitattributes
@@ -14,3 +15,4 @@ work/
 deliveries/
 .venv/
 __pycache__/
+.ruff_cache/

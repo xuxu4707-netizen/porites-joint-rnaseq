@@ -6,6 +6,8 @@
   "sort_mb_per_thread": 384,
   "read_length": 150,
   "min_length": 50,
+  "adapter_r1": "",
+  "adapter_r2": "",
   "sa_sparse": 2,
   "strand": "auto",
   "min_strand_fragments": 1000,

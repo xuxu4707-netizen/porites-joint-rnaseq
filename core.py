@@ -73,8 +73,7 @@ def write(p, header, data):
     p.parent.mkdir(parents=True, exist_ok=True)
     header = header.split() if isinstance(header, str) else header
     with p.open("w", encoding="utf8", newline="") as f:
-        for r in (header,):
-            f.write("\t".join(r) + "\n")
+        f.write("\t".join(header) + "\n")
         for row in data:
             fields = list(map(str, row))
             require(
@@ -136,6 +135,7 @@ def hashes(folder):
 
 def verify(folder, key=None):
     meta = readjson(folder / "OK.json")
+    require(meta["key"] == fingerprint(meta["inputs"]), "stage metadata mismatch")
     require(
         key is None or meta["key"] == key, f"{folder}: changed inputs; use a new run"
     )

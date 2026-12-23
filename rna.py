@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,7 +41,9 @@ def settings(p):
         "configuration keys",
     )
     for k, v in cfg.items():
-        if k == "strand":
+        if k in ("adapter_r1", "adapter_r2"):
+            require(isinstance(v, str) and (not v or re.fullmatch("[ACGT]{8,}", v)), k)
+        elif k == "strand":
             require(v == "auto" or (type(v) == int and v in (0, 1, 2)), k)
         elif k in ("abs_log2fc", "fdr", "memory_gb", "reserve_gb", "min_free_gb"):
             require(type(v) in (float, int) and 0 < v < 1e6, k)
@@ -53,6 +56,10 @@ def settings(p):
         and cfg["max_set"] >= cfg["min_set"],
         "bad thresholds",
     )
+    require(
+        bool(cfg["adapter_r1"]) == bool(cfg["adapter_r2"]),
+        "supply both known adapters or neither",
+    )
     return cfg
 
 
@@ -63,6 +70,7 @@ def small_pack(out, sid, data, fc, bam, pre, ref):
         pre / "qc.json",
         bam / "mapping.json",
         bam / "star.json",
+        bam / "splice.json",
         fc / "strand.json",
         bam / "Log.final.out",
     ):
@@ -131,6 +139,8 @@ def shared(ref, cfg):
                 for k in (
                     "read_length",
                     "min_length",
+                    "adapter_r1",
+                    "adapter_r2",
                     "strand",
                     "min_strand_fragments",
                     "sa_sparse",
@@ -209,6 +219,7 @@ def export(tmp, packs, ref, cfg, ann, contrast, plan, inputs, species):
         ("qc", "01.Data_QC"),
         ("mapping", "02.Joint_Mapping"),
         ("star", "02.Joint_Mapping"),
+        ("splice", "02.Joint_Mapping"),
         ("check", "05.Quality_Check"),
         ("strand", "05.Quality_Check"),
     ]:

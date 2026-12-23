@@ -117,6 +117,10 @@ def fixture(d):
                     emit(f"{s}_{g}_{k}", y if k % 2 else rc(y))
             for k in range(7):
                 emit(s + "_nohit_" + str(k), dna(180))
+            # Known low-quality pairs must be removed, all other pairs must survive.
+            for k in range(4):
+                for side, h in [(1, a), (2, b)]:
+                    h.write(f"@{s}_bad_{k}/{side}\n{dna(75)}\n+\n{'!' * 75}\n")
     return truth
 
 
@@ -163,14 +167,43 @@ def integration():
             }
             require(measured.keys() == expected.keys(), "gene loss")
             qc = readjson(pack / "mapping.json")
-            differences = {g:(measured[g],v) for g,v in expected.items() if measured[g]!=v}
-            print("sample audit",s,readjson(pack/"qc.json"),qc,differences,flush=True)
-            if differences or qc["cross_species"]<=0 or qc["unmapped"]!=7:
+            filter_stats = readjson(pack / "qc.json")
+            require(
+                filter_stats["raw_pairs"] - filter_stats["clean_pairs"] == 4,
+                "unexpected fastp loss",
+            )
+            require(
+                filter_stats["adapter_trimmed_reads"] == 0, "false adapter trimming"
+            )
+            differences = {
+                g: (measured[g], v) for g, v in expected.items() if measured[g] != v
+            }
+            print(
+                "sample audit",
+                s,
+                readjson(pack / "qc.json"),
+                qc,
+                differences,
+                flush=True,
+            )
+            if differences or qc["cross_species"] <= 0 or qc["unmapped"] != 7:
                 from collections import Counter
-                tools = w/"samples"/s
-                print((tools/"clean"/"tools.log").read_text()[-1400:],(pack/"fc_summary.txt").read_text())
-                lines = subprocess.check_output(["samtools","view",tools/"align/Aligned.out.bam"],text=True)
-                print(Counter((r[0].split("_")[1],r[1],r[2],r[5]) for r in (a.split("\t") for a in lines.splitlines()) if int(r[1])&4 or not int(r[1])&2).most_common(10))
+
+                tools = w / "samples" / s
+                print(
+                    (tools / "clean" / "tools.log").read_text()[-1400:],
+                    (pack / "fc_summary.txt").read_text(),
+                )
+                lines = subprocess.check_output(
+                    ["samtools", "view", tools / "align/Aligned.out.bam"], text=True
+                )
+                print(
+                    Counter(
+                        (r[0].split("_")[1], r[1], r[2], r[5])
+                        for r in (a.split("\t") for a in lines.splitlines())
+                        if int(r[1]) & 4 or not int(r[1]) & 2
+                    ).most_common(10)
+                )
                 problems.append(s)
             require(readjson(pack / "check.json")["strand"] == 0, "strand")
         cli(
@@ -205,7 +238,7 @@ def integration():
             all(x.suffix in {".xlsx", ".txt"} for x in dest.rglob("*") if x.is_file()),
             "file format",
         )
-        require(not problems, "raw fragment truth mismatch "+str(problems))
+        require(not problems, "raw fragment truth mismatch " + str(problems))
         (w / "packs/S0/expression.txt").write_text("damaged")
         cli("verify", fail=True)
         print(

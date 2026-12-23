@@ -89,7 +89,18 @@ def clean(pair, out, cfg):
             out / "R1.fq.gz",
             "-O",
             out / "R2.fq.gz",
-            "--detect_adapter_for_pe",
+            # Per-pair overlap trimming remains active. Global k-mer inference
+            # miscalled abundant synthetic transcripts as adapters.
+            *(
+                [
+                    "--adapter_sequence",
+                    cfg["adapter_r1"],
+                    "--adapter_sequence_r2",
+                    cfg["adapter_r2"],
+                ]
+                if cfg["adapter_r1"]
+                else []
+            ),
             "-q",
             20,
             "-u",
@@ -304,6 +315,24 @@ def align(cleaned, ref, out, cfg):
     run(log, ["samtools", "quickcheck", "-v", names])
     qc = select_bam(names, filtered, log, count)
     run(log, ["samtools", "quickcheck", "-v", filtered])
+    splice = Counter()
+    with (out / "SJ.out.tab").open() as fh:
+        for line in fh:
+            fields = line.split()
+            sp = fields[0].split("_", 1)[0]
+            require(sp in SPECIES and len(fields) == 9, "bad splice table")
+            splice[sp + "_junctions"] += 1
+            splice[sp + "_annotated"] += int(fields[5])
+            splice[sp + "_noncanonical"] += int(fields[4] == "0")
+            splice[sp + "_unique_support"] += int(fields[6])
+    save(
+        out / "splice.json",
+        {
+            s + "_" + k: splice[s + "_" + k]
+            for s in SPECIES
+            for k in ["junctions", "annotated", "noncanonical", "unique_support"]
+        },
+    )
     save(out / "mapping.json", qc)
     # Only remove a reproducible sort scratch copy; the full STAR BAM and eligible BAM remain.
     names.unlink()
